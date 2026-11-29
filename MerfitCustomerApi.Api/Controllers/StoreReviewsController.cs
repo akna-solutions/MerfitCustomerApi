@@ -12,7 +12,8 @@ namespace MerfitCustomerApi.Api.Controllers;
 
 /// <summary>
 /// MB Shop urun yorumlari ve degerlendirmeleri. Kullanici kimligi yalnizca JWT'den alinir; govdede UserId, onay veya
-/// yayin durumu kabul edilmez. Yazma uclari StoreRateLimits "write" penceresine tabidir.
+/// yayin durumu kabul edilmez. Yazma uclari StoreRateLimits "write" penceresine tabidir. Ozet ve yorum listesi herkese
+/// aciktir (misafir modu): misafir yalnizca yayindaki yorumlari okur; yazma, oy, sikayet ve "benim yorumum" kimlik ister.
 /// </summary>
 [ApiController]
 [Route("api/store")]
@@ -31,15 +32,20 @@ public class StoreReviewsController : ControllerBase
 
     private long UserId => User.GetUserId()!.Value;
 
+    /// <summary>Herkese acik okuma uclari icin: misafirde hicbir kullaniciyla eslesmeyen kimlik (isMine/oy bilgisi bos doner).</summary>
+    private long ViewerId => User.GetUserId() ?? 0;
+
     /// <summary>Ortalama puan, toplam yorum ve 5'ten 1'e yildiz dagilimi (yalnizca yayindaki yorumlar).</summary>
     [HttpGet("products/{productId:long}/reviews/summary")]
+    [AllowAnonymous]
     public async Task<ActionResult<StoreReviewSummaryDto>> GetSummary(long productId, CancellationToken cancellationToken)
-        => Ok(await _reviews.GetSummaryAsync(UserId, productId, cancellationToken));
+        => Ok(await _reviews.GetSummaryAsync(ViewerId, productId, cancellationToken));
 
     /// <summary>Sayfali yorum listesi: page, pageSize, sort (newest|oldest|rating_desc|rating_asc|helpful), rating, withPhotos, verifiedOnly.</summary>
     [HttpGet("products/{productId:long}/reviews")]
+    [AllowAnonymous]
     public async Task<ActionResult<PagedResult<StoreReviewDto>>> GetList(long productId, [FromQuery] StoreReviewQuery query, CancellationToken cancellationToken)
-        => Ok(await _reviews.GetListAsync(UserId, productId, query, cancellationToken));
+        => Ok(await _reviews.GetListAsync(ViewerId, productId, query, cancellationToken));
 
     /// <summary>Kullanicinin bu urune ait yorumu; yoksa 204.</summary>
     [HttpGet("products/{productId:long}/reviews/mine")]

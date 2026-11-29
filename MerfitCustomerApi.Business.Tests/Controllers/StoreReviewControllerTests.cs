@@ -51,8 +51,6 @@ public class StoreReviewControllerTests : IClassFixture<WebApplicationFactory<St
     }
 
     [Theory]
-    [InlineData("GET", "/api/store/products/1/reviews")]
-    [InlineData("GET", "/api/store/products/1/reviews/summary")]
     [InlineData("GET", "/api/store/products/1/reviews/mine")]
     [InlineData("POST", "/api/store/products/1/reviews")]
     [InlineData("PUT", "/api/store/reviews/1")]
@@ -62,6 +60,7 @@ public class StoreReviewControllerTests : IClassFixture<WebApplicationFactory<St
     [InlineData("PUT", "/api/store/reviews/1/vote")]
     [InlineData("DELETE", "/api/store/reviews/1/vote")]
     [InlineData("POST", "/api/store/reviews/1/reports")]
+    // Ozet ve yorum listesi misafire aciktir (bkz. GuestModeAccessTests); yazma ve "benim yorumum" kimlik ister.
     public async Task AnonymousRequests_AreRejectedWith401(string method, string url)
     {
         HttpContent? content = method is "GET" or "DELETE" ? null

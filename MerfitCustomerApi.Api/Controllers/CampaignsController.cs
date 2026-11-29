@@ -7,11 +7,11 @@ namespace MerfitCustomerApi.Api.Controllers;
 
 /// <summary>
 /// Ana sayfadaki "Senin İçin Önerilenler" kampanyalari. Kampanyalar admin panelinden (MerfitApi) yonetilir;
-/// buradan yalnizca su an yayinda olanlar okunur.
+/// buradan yalnizca su an yayinda olanlar okunur. Yayindaki kampanyalar herkese aciktir (misafir modu).
 /// </summary>
 [ApiController]
 [Route("api/campaigns")]
-[Authorize]
+[AllowAnonymous]
 public class CampaignsController : ControllerBase
 {
     private readonly ICampaignService _campaignService;

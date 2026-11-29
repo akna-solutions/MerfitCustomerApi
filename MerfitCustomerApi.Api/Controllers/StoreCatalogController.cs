@@ -8,11 +8,12 @@ namespace MerfitCustomerApi.Api.Controllers;
 
 /// <summary>
 /// MB Shop katalogu (kategoriler, kampanyalar, urunler). Urunler admin panelinden (MerfitApi) yonetilir; burada yalnizca
-/// aktif kayitlar okunur. Filtre, siralama ve sayfalama sunucuda yapilir.
+/// aktif kayitlar okunur. Filtre, siralama ve sayfalama sunucuda yapilir. Katalog herkese aciktir (misafir modu);
+/// sepet, siparis, favori ve adres uclari kendi controller'larinda kimlik ister.
 /// </summary>
 [ApiController]
 [Route("api/store")]
-[Authorize]
+[AllowAnonymous]
 public class StoreCatalogController : ControllerBase
 {
     private readonly IStoreCatalogService _catalog;

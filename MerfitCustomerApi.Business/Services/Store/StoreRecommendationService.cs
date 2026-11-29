@@ -17,6 +17,9 @@ namespace MerfitCustomerApi.Business.Services.Store;
 public class StoreRecommendationService : IStoreRecommendationService
 {
     public const int DefaultLimit = 10;
+
+    /// <summary>Giris yapmamis (misafir) istek; kullanici sinyali yoktur, oneriler kisisellestirilmez.</summary>
+    public const long AnonymousUserId = 0;
     public const int MaxLimit = 20;
     private const int CoPurchaseOrderWindowDays = 365;
     private const int PopularityWindowDays = 90;
@@ -52,7 +55,7 @@ public class StoreRecommendationService : IStoreRecommendationService
             .ToDictionaryAsync(c => c.Id, c => c.ParentCategoryId, cancellationToken);
         var tree = new StoreRecommendationScorer.CategoryTree(parents);
 
-        var personalized = await PersonalizationAllowedAsync(userId, cancellationToken);
+        var personalized = userId != AnonymousUserId && await PersonalizationAllowedAsync(userId, cancellationToken);
         var signals = personalized ? await UserSignalsAsync(userId, now, cancellationToken) : UserSignals.Empty;
 
         // --- Birlikte satin alma ---

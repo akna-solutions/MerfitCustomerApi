@@ -207,6 +207,8 @@ public class WorkoutService : IWorkoutService
                 {
                     ExerciseId = e.Id,
                     Name = e.Name,
+                    Description = e.Description,
+                    Instructions = e.Instructions,
                     Order = we.Order,
                     Sets = we.Sets,
                     Reps = we.Reps,

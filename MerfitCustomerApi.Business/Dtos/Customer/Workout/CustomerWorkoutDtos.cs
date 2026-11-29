@@ -35,6 +35,10 @@ public class CustomerWorkoutExerciseDto
 {
     public long ExerciseId { get; set; }
     public string Name { get; set; } = string.Empty;
+    /// <summary>Egzersizin genel aciklamasi (antrenman detay onizlemesi; misafir de gorur).</summary>
+    public string? Description { get; set; }
+    /// <summary>Egzersizin nasil yapilacagina dair talimatlar.</summary>
+    public string? Instructions { get; set; }
     public int Order { get; set; }
     public int Sets { get; set; }
     public int? Reps { get; set; }

@@ -62,7 +62,6 @@ public class StoreControllerSecurityTests : IClassFixture<WebApplicationFactory<
     }
 
     [Theory]
-    [InlineData("GET", "/api/store/products")]
     [InlineData("GET", "/api/store/cart")]
     [InlineData("POST", "/api/store/cart/items")]
     [InlineData("GET", "/api/store/orders")]
