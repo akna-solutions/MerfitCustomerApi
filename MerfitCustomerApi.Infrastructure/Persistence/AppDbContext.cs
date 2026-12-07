@@ -354,6 +354,15 @@ public class AppDbContext : DbContext
     /// <summary>
     /// AiGenerationRequest kayitlarina erisim saglayan DbSet.
     /// </summary>
+    /// <summary>Yemek fotografi analizleri (nutrition."FoodAnalysis").</summary>
+    public DbSet<FoodPhotoAnalysis> FoodPhotoAnalyses => Set<FoodPhotoAnalysis>();
+
+    /// <summary>Yemek fotografi analizi kalemleri (nutrition."FoodAnalysisItem").</summary>
+    public DbSet<FoodPhotoAnalysisItem> FoodPhotoAnalysisItems => Set<FoodPhotoAnalysisItem>();
+
+    /// <summary>Harici besin veri tabani sorgu onbellegi (nutrition."FoodNutritionCache").</summary>
+    public DbSet<FoodNutritionCacheEntry> FoodNutritionCacheEntries => Set<FoodNutritionCacheEntry>();
+
     public DbSet<AiGenerationRequest> AiGenerationRequests => Set<AiGenerationRequest>();
 
     /// <summary>

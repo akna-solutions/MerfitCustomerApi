@@ -3,7 +3,7 @@ using Xunit;
 
 namespace MerfitCustomerApi.Business.Tests.FoodAnalysis;
 
-/// <summary>Modelin yapilandirilmis ciktisi sema, aralik ve enerji tutarliligi acisindan dogrulanir.</summary>
+/// <summary>Modelin yapilandirilmis ciktisi sema ve aralik acisindan dogrulanir. Model besin degeri vermez.</summary>
 public class FoodAnalysisResponseParserTests
 {
     [Fact]
@@ -17,7 +17,12 @@ public class FoodAnalysisResponseParserTests
         var manti = parsed.Items[1];
         Assert.Equal(("Yoğurtlu mantı", "mantı", 250m, 150m, 350m), (manti.Name, manti.GenericName, manti.EstimatedGrams, manti.MinGrams, manti.MaxGrams));
         Assert.Equal(("high", 0.7m), (manti.PortionUncertainty, manti.Confidence));
-        Assert.Equal("Tereyağlı sosun miktarı görünmüyor.", manti.Note);
+        Assert.Equal("Tereyağlı sosun miktarı görünmüyor.", manti.Uncertainty);
+        Assert.Equal(("turkish dumplings with yogurt", "boiled", "cooked", true, "medium"),
+            (manti.EnglishName, manti.PreparationMethod, manti.CookingState, manti.MayContainHiddenFat, manti.EnergyDensity));
+        Assert.Equal(new[] { "Hamur", "Kıyma", "Yoğurt" }, manti.PossibleIngredients);
+        Assert.Equal("good", parsed.ImageQuality);
+        Assert.Null(parsed.ClarificationQuestion);
         Assert.Equal(new[] { "kasede koyu renkli sos" }, parsed.UnidentifiedItems);
         Assert.Empty(parsed.Warnings);
     }
@@ -35,16 +40,14 @@ public class FoodAnalysisResponseParserTests
     }
 
     [Fact]
-    public void InconsistentItem_IsDroppedWithWarning()
+    public void ItemWithoutValidGrams_IsDroppedWithWarning()
     {
-        // 500 kcal/100 g ama makrolar ~80 kcal: enerji tutarsiz.
         var json = """
-            {"containsFood": true, "mealName": "x", "overallConfidence": 0.8, "unidentifiedItems": [],
-             "items": [
-               {"name": "Elma", "genericName": "elma", "estimatedGrams": 150, "minGrams": 120, "maxGrams": 180,
-                "caloriesPer100g": 52, "proteinPer100g": 0.3, "carbsPer100g": 14, "fatPer100g": 0.2, "confidence": 0.95, "portionUncertainty": "low"},
-               {"name": "Kek", "genericName": "kek", "estimatedGrams": 80, "minGrams": 60, "maxGrams": 100,
-                "caloriesPer100g": 500, "proteinPer100g": 5, "carbsPer100g": 15, "fatPer100g": 1, "confidence": 0.8, "portionUncertainty": "medium"}
+            {"containsFood": true, "mealName": "x", "overallConfidence": 0.8,
+             "foods": [
+               {"name": "Elma", "englishName": "apple", "estimatedGrams": 150, "minGrams": 120, "maxGrams": 180,
+                "preparationMethod": "raw", "cookingState": "raw", "confidence": 0.95, "portionUncertainty": "low", "energyDensity": "low"},
+               {"name": "Kek", "englishName": "cake", "estimatedGrams": "çok", "confidence": 0.8, "portionUncertainty": "medium"}
              ]}
             """;
 
@@ -52,6 +55,52 @@ public class FoodAnalysisResponseParserTests
 
         Assert.Equal("Elma", Assert.Single(parsed.Items).Name);
         Assert.Contains(parsed.Warnings, w => w.Contains("tutarsız"));
+    }
+
+    [Fact]
+    public void CaloriesFromModel_AreIgnored_AndUnknownEnumsAreNormalised()
+    {
+        // Eski bicimdeki "items" anahtari da okunur; modelin verdigi kalori alanlari hicbir yerde kullanilmaz.
+        var json = """
+            {"containsFood": true, "mealName": "x", "overallConfidence": 0.8, "imageQuality": "fuzzy",
+             "items": [{"name": "Patates kızartması", "englishName": "french fries", "estimatedGrams": 120, "minGrams": 90, "maxGrams": 150,
+                        "caloriesPer100g": 9999, "preparationMethod": "deep-fried", "cookingState": "raw", "confidence": 0.9,
+                        "portionUncertainty": "low", "energyDensity": "huge"}]}
+            """;
+
+        var item = Assert.Single(FoodAnalysisResponseParser.Parse(json, 8).Items);
+
+        Assert.Equal(("unknown", "raw", (string?)null), (item.PreparationMethod, item.CookingState, item.EnergyDensity));
+        Assert.Equal("unknown", FoodAnalysisResponseParser.Parse(json, 8).ImageQuality);
+    }
+
+    [Fact]
+    public void RawStateWithCookingMethod_IsTreatedAsUnknown_NotMixed()
+    {
+        var json = """
+            {"containsFood": true, "mealName": "x", "overallConfidence": 0.8,
+             "foods": [{"name": "Köfte", "englishName": "meatballs", "estimatedGrams": 120, "preparationMethod": "fried",
+                        "cookingState": "raw", "confidence": 0.9, "portionUncertainty": "low", "energyDensity": "high"},
+                       {"name": "Haşlanmış yumurta", "englishName": "boiled egg", "estimatedGrams": 50, "preparationMethod": "boiled",
+                        "cookingState": "unknown", "confidence": 0.9, "portionUncertainty": "low", "energyDensity": "medium"}]}
+            """;
+
+        var items = FoodAnalysisResponseParser.Parse(json, 8).Items;
+
+        Assert.Equal("unknown", items[0].CookingState); // celiski: ne cig ne pismis varsayilir
+        Assert.Equal("cooked", items[1].CookingState);
+    }
+
+    [Fact]
+    public void ClarificationQuestion_IsKept()
+    {
+        var json = """
+            {"containsFood": true, "mealName": "Çorba", "overallConfidence": 0.5, "clarificationQuestion": "Çorba mercimek mi, ezogelin mi?",
+             "foods": [{"name": "Mercimek çorbası", "englishName": "red lentil soup", "estimatedGrams": 300, "preparationMethod": "boiled",
+                        "cookingState": "cooked", "confidence": 0.5, "portionUncertainty": "medium", "energyDensity": "low"}]}
+            """;
+
+        Assert.Equal("Çorba mercimek mi, ezogelin mi?", FoodAnalysisResponseParser.Parse(json, 8).ClarificationQuestion);
     }
 
     [Theory]

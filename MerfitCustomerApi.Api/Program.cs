@@ -14,6 +14,7 @@ using MerfitCustomerApi.Business.Services.Dashboard;
 using MerfitCustomerApi.Business.Services.Email;
 using MerfitCustomerApi.Business.Services.Equipment;
 using MerfitCustomerApi.Business.Services.FoodAnalysis;
+using MerfitCustomerApi.Business.Services.FoodAnalysis.Nutrition;
 using MerfitCustomerApi.Business.Services.Foods;
 using MerfitCustomerApi.Business.Services.Leaderboard;
 using MerfitCustomerApi.Business.Services.MiniGames;
@@ -191,6 +192,25 @@ builder.Services.AddHttpClient<IFoodImageAnalysisProvider, GeminiFoodImageAnalys
     if (!string.IsNullOrWhiteSpace(options.Gemini.BaseUrl)) client.BaseAddress = new Uri(options.Gemini.BaseUrl.TrimEnd('/') + "/");
     client.Timeout = TimeSpan.FromSeconds(Math.Max(5, options.TimeoutSeconds) + 10);
 }).ConfigurePrimaryHttpMessageHandler(NutritionAiHandler);
+// Besin degerleri modelden alinmaz: MBFit katalogu -> USDA FoodData Central -> Open Food Facts (sonuclar onbelleklenir).
+// USDA anahtari: FoodAnalysis__NutritionSources__Usda__ApiKey ya da USDA_FDC_API_KEY; yoksa USDA atlanir.
+builder.Services.AddHttpClient<UsdaFoodDataCentralSource>((serviceProvider, client) =>
+{
+    var options = serviceProvider.GetRequiredService<IOptions<FoodAnalysisOptions>>().Value.NutritionSources.Usda;
+    if (!string.IsNullOrWhiteSpace(options.BaseUrl)) client.BaseAddress = new Uri(options.BaseUrl.TrimEnd('/') + "/");
+    client.Timeout = TimeSpan.FromSeconds(Math.Max(1, options.TimeoutSeconds) + 5);
+});
+builder.Services.AddHttpClient<OpenFoodFactsSearchSource>((serviceProvider, client) =>
+{
+    var off = serviceProvider.GetRequiredService<IOptions<OpenFoodFactsOptions>>().Value;
+    var options = serviceProvider.GetRequiredService<IOptions<FoodAnalysisOptions>>().Value.NutritionSources.OpenFoodFacts;
+    client.BaseAddress = new Uri(off.BaseUrl.TrimEnd('/') + "/");
+    client.Timeout = TimeSpan.FromSeconds(Math.Max(1, options.TimeoutSeconds) + 5);
+    client.DefaultRequestHeaders.UserAgent.ParseAdd(off.UserAgent);
+});
+builder.Services.AddTransient<IExternalNutritionSource>(sp => sp.GetRequiredService<UsdaFoodDataCentralSource>());
+builder.Services.AddTransient<IExternalNutritionSource>(sp => sp.GetRequiredService<OpenFoodFactsSearchSource>());
+builder.Services.AddScoped<FoodNutritionResolver>();
 builder.Services.AddScoped<IFoodAnalysisService, FoodAnalysisService>();
 // E-posta dogrulama / sifre sifirlama: saglayici (Resend) tek bir siniftadir (ResendEmailSender).
 // API anahtari appsettings'e yazilmaz: yerelde User Secrets "Resend:ApiKey", production'da Resend__ApiKey
