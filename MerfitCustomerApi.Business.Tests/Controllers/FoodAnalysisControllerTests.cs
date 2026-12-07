@@ -263,4 +263,71 @@ public class FoodAnalysisControllerTests : IClassFixture<WebApplicationFactory<F
         Assert.DoesNotContain("AIza", body);
         Assert.DoesNotContain("apiKey", body, StringComparison.OrdinalIgnoreCase);
     }
+
+    [Fact]
+    public async Task NewEndpoints_RequireAuthentication()
+    {
+        var client = CreateClient(null);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/food-analysis/5")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.PutAsync("/api/food-analysis/5/items", JsonContent.Create(new { items = Array.Empty<object>() }))).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/food-analysis/history")).StatusCode);
+        _service.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task UpdateItems_UsesJwtUser_AndReturnsRecalculatedResult()
+    {
+        _service.Setup(s => s.UpdateItemsAsync(42, 5, It.IsAny<UpdateFoodAnalysisItemsRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new FoodAnalysisResultDto { AnalysisId = 5, Items = { new FoodAnalysisItemDto { ItemId = 1, FoodName = "Pilav", Grams = 120, Calories = 156 } } });
+
+        var response = await CreateClient(42).PutAsync("/api/food-analysis/5/items",
+            JsonContent.Create(new { items = new[] { new { itemId = 1, name = "Pilav", grams = 120, preparationMethod = "boiled" } } }));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(156, (await Body(response)).GetProperty("items")[0].GetProperty("calories").GetInt32());
+        _service.Verify(s => s.UpdateItemsAsync(42, 5, It.Is<UpdateFoodAnalysisItemsRequest>(r => r.Items.Single().Grams == 120 && r.Items.Single().PreparationMethod == "boiled"), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task UpdateItems_InvalidBody_Returns400_WithoutCallingService()
+    {
+        var response = await CreateClient(42).PutAsync("/api/food-analysis/5/items",
+            JsonContent.Create(new { items = new[] { new { itemId = 1, name = "P", grams = 0 } } }));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        _service.Verify(s => s.UpdateItemsAsync(It.IsAny<long>(), It.IsAny<long>(), It.IsAny<UpdateFoodAnalysisItemsRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ForeignAnalysis_Returns404_AndConfirmedEdit_Returns409()
+    {
+        _service.Setup(s => s.GetAsync(42, 77, It.IsAny<CancellationToken>())).ThrowsAsync(new NotFoundException("Analiz bulunamadı."));
+        _service.Setup(s => s.UpdateItemsAsync(42, 78, It.IsAny<UpdateFoodAnalysisItemsRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new ConflictException("Bu analiz zaten öğüne kaydedildi.", "food_analysis_confirmed"));
+        var client = CreateClient(42);
+
+        var notFound = await client.GetAsync("/api/food-analysis/77");
+        var conflict = await client.PutAsync("/api/food-analysis/78/items",
+            JsonContent.Create(new { items = new[] { new { itemId = 1, name = "Pilav", grams = 100 } } }));
+
+        Assert.Equal(HttpStatusCode.NotFound, notFound.StatusCode);
+        Assert.False((await Body(notFound)).GetProperty("isSuccess").GetBoolean());
+        Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
+    }
+
+    [Fact]
+    public async Task History_PassesPaging_ForAuthenticatedUser()
+    {
+        _service.Setup(s => s.GetHistoryAsync(42, 2, 10, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(MerfitCustomerApi.Business.Common.Pagination.PagedResult<FoodAnalysisHistoryItemDto>.Create(
+                new[] { new FoodAnalysisHistoryItemDto { AnalysisId = 3, Status = "confirmed", FoodName = "Pilav", Calories = 234 } }, 2, 10, 11));
+
+        var response = await CreateClient(42).GetAsync("/api/food-analysis/history?page=2&pageSize=10");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = await Body(response);
+        Assert.Equal(3, body.GetProperty("items")[0].GetProperty("analysisId").GetInt64());
+        Assert.Equal(11, body.GetProperty("totalCount").GetInt64());
+    }
 }

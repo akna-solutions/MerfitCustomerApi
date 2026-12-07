@@ -1,6 +1,7 @@
 using MerfitCustomerApi.Api.Extensions;
 using MerfitCustomerApi.Api.Filters;
 using MerfitCustomerApi.Business.Common;
+using MerfitCustomerApi.Business.Common.Pagination;
 using MerfitCustomerApi.Business.Dtos.Customer.FoodAnalysis;
 using MerfitCustomerApi.Business.Interfaces.Services;
 using MerfitCustomerApi.Domain.Exceptions;
@@ -11,9 +12,10 @@ using Microsoft.Extensions.Options;
 namespace MerfitCustomerApi.Api.Controllers;
 
 /// <summary>
-/// MerfitNativeApp beslenme ekranindaki "Fotoğrafla ekle" akisi: yemek fotografindan kalori/makro tahmini ve
-/// kullanici onayindan sonra gunluge kayit. Kullanici kimligi yalnizca JWT'den alinir; analiz kimligi servis
-/// tarafinda sahiplik icin dogrulanir. Analiz sonucu otomatik kaydedilmez.
+/// MerfitNativeApp beslenme ekranindaki "Fotoğrafla ekle" akisi: yemek fotografindan yiyecek tanima ve gramaj tahmini
+/// (Gemini), besin degerlerinin MBFit katalogu / USDA / Open Food Facts'ten hesaplanmasi, kullanicinin duzenlemesi ve
+/// onayindan sonra gunluge kayit. Kullanici kimligi yalnizca JWT'den alinir; analiz kimligi servis tarafinda sahiplik
+/// icin dogrulanir (baska kullanicinin analizi 404). Analiz sonucu otomatik kaydedilmez.
 /// </summary>
 [ApiController]
 [Route("api/food-analysis")]
@@ -88,6 +90,40 @@ public class FoodAnalysisController : ControllerBase
 
         var result = await _foodAnalysisService.AnalyzeAsync(userId, new FoodImageUpload(buffer, photo.ContentType), cancellationToken);
         return Ok(result);
+    }
+
+    /// <summary>Analiz sonucunu getirir (yarim kalan onayi surdurmek icin).</summary>
+    [HttpGet("{analysisId:long}")]
+    public async Task<ActionResult<FoodAnalysisResultDto>> Get(long analysisId, CancellationToken cancellationToken)
+    {
+        var userId = User.GetUserId()!.Value;
+        return Ok(await _foodAnalysisService.GetAsync(userId, analysisId, cancellationToken));
+    }
+
+    /// <summary>
+    /// Kullanicinin duzenledigi kalem listesini kaydeder (ad, Ingilizce ad, pisirme yontemi, gramaj, secilen besin;
+    /// listede olmayan kalem silinir, ItemId'siz kalem eklenir). Degisen kalemlerin besin degerleri sunucuda yeniden
+    /// bulunur; AI cagrisi yapilmaz, kotadan dusmez. Onaylanmis analiz degistirilemez (409).
+    /// </summary>
+    [HttpPut("{analysisId:long}/items")]
+    public async Task<ActionResult<FoodAnalysisResultDto>> UpdateItems(
+        long analysisId,
+        [FromBody] UpdateFoodAnalysisItemsRequest request,
+        CancellationToken cancellationToken)
+    {
+        var userId = User.GetUserId()!.Value;
+        return Ok(await _foodAnalysisService.UpdateItemsAsync(userId, analysisId, request, cancellationToken));
+    }
+
+    /// <summary>Kullanicinin son analizleri (en yeni once). Sorgu: ?page=1&amp;pageSize=20 (en fazla 50).</summary>
+    [HttpGet("history")]
+    public async Task<ActionResult<PagedResult<FoodAnalysisHistoryItemDto>>> History(
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 20,
+        CancellationToken cancellationToken = default)
+    {
+        var userId = User.GetUserId()!.Value;
+        return Ok(await _foodAnalysisService.GetHistoryAsync(userId, page, pageSize, cancellationToken));
     }
 
     /// <summary>

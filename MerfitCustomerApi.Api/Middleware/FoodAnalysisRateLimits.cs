@@ -22,19 +22,32 @@ public static class FoodAnalysisRateLimits
     {
         var perUser = PartitionedRateLimiter.Create<HttpContext, string>(context =>
         {
-            if (!IsLimitedPath(context) || options.PerUserRequestsPerMinute <= 0)
+            if (!IsLimitedPath(context))
             {
                 return RateLimitPartition.GetNoLimiter("none");
             }
             var userId = context.User.GetUserId();
-            return userId is null
-                ? RateLimitPartition.GetNoLimiter("anonymous")
+            if (userId is null)
+            {
+                return RateLimitPartition.GetNoLimiter("anonymous");
+            }
+
+            // Kalem duzenleme (harici besin aramasi yapabilir) ayri, daha genis bir pencereyle sinirlanir.
+            if (IsEditPath(context))
+            {
+                return options.PerUserEditsPerMinute <= 0
+                    ? RateLimitPartition.GetNoLimiter("none")
+                    : RateLimitPartition.GetSlidingWindowLimiter("food-edit-user:" + userId, _ => Window(options.PerUserEditsPerMinute));
+            }
+
+            return options.PerUserRequestsPerMinute <= 0
+                ? RateLimitPartition.GetNoLimiter("none")
                 : RateLimitPartition.GetSlidingWindowLimiter("food-user:" + userId, _ => Window(options.PerUserRequestsPerMinute));
         });
 
         var perIp = PartitionedRateLimiter.Create<HttpContext, string>(context =>
         {
-            if (!IsLimitedPath(context) || options.PerIpRequestsPerMinute <= 0)
+            if (!IsAnalyzePath(context) || options.PerIpRequestsPerMinute <= 0)
             {
                 return RateLimitPartition.GetNoLimiter("none");
             }
@@ -45,9 +58,21 @@ public static class FoodAnalysisRateLimits
         return PartitionedRateLimiter.CreateChained(perUser, perIp);
     }
 
-    public static bool IsLimitedPath(HttpContext context) =>
+    public static bool IsLimitedPath(HttpContext context) => IsAnalyzePath(context) || IsEditPath(context);
+
+    private static bool IsAnalyzePath(HttpContext context) =>
         HttpMethods.IsPost(context.Request.Method)
         && context.Request.Path.Equals(AnalyzePath, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>PUT /api/food-analysis/{id}/items</summary>
+    private static bool IsEditPath(HttpContext context)
+    {
+        if (!HttpMethods.IsPut(context.Request.Method)) return false;
+        var path = context.Request.Path.Value;
+        return path is not null
+            && path.StartsWith("/api/food-analysis/", StringComparison.OrdinalIgnoreCase)
+            && path.EndsWith("/items", StringComparison.OrdinalIgnoreCase);
+    }
 
     public static async ValueTask OnRejectedAsync(OnRejectedContext context, CancellationToken cancellationToken)
     {
@@ -57,7 +82,9 @@ public static class FoodAnalysisRateLimits
         response.Headers.RetryAfter = Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds)).ToString();
         response.ContentType = "application/json";
 
-        var body = ApiResponse.Fail("Çok sık fotoğraf analizi yapıyorsun. Lütfen biraz bekleyip tekrar dene.");
+        var body = ApiResponse.Fail(IsEditPath(context.HttpContext)
+            ? "Çok sık düzenleme yapıyorsun. Lütfen biraz bekleyip tekrar dene."
+            : "Çok sık fotoğraf analizi yapıyorsun. Lütfen biraz bekleyip tekrar dene.");
         body.TraceId = context.HttpContext.TraceIdentifier;
         await response.WriteAsync(JsonSerializer.Serialize(body, body.GetType(), SerializerOptions), cancellationToken);
     }

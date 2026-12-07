@@ -2,6 +2,7 @@ using MerfitCustomerApi.Business.Common.Pagination;
 using MerfitCustomerApi.Business.Dtos.Customer.Foods;
 using MerfitCustomerApi.Business.Interfaces.Services;
 using MerfitCustomerApi.Business.Services.FoodAnalysis;
+using MerfitCustomerApi.Business.Services.FoodAnalysis.Nutrition;
 using MerfitCustomerApi.Domain.Entities;
 using MerfitCustomerApi.Domain.Exceptions;
 using MerfitCustomerApi.Domain.Interfaces;
@@ -25,9 +26,10 @@ public class FoodService : IFoodService
 
     public async Task<PagedResult<CustomerFoodListItemDto>> SearchFoodsAsync(CustomerFoodListRequest request, CancellationToken cancellationToken = default)
     {
-        // Fotograf analizinden kullaniciya ozel olusturulan tahmini besinler ortak aramada gosterilmez.
+        // Fotograf analizinden kullaniciya ozel olusturulan besinler (marka "Fotoğraf analizi ..." ile baslar:
+        // eski tahmini kayitlar, USDA / Open Food Facts eslesmeleri) ortak aramada gosterilmez.
         var query = _unitOfWork.Repository<Food>().GetQueryable()
-            .Where(f => f.Brand == null || f.Brand != FoodAnalysisService.EstimatedFoodBrand);
+            .Where(f => f.Brand == null || !f.Brand.StartsWith(FoodNutritionResolver.PhotoAnalysisBrandPrefix));
 
         if (!string.IsNullOrWhiteSpace(request.Search))
         {

@@ -15,6 +15,7 @@ public static class FoodAnalysisResponseParser
     public const int MaxNameLength = 80;
     public const decimal MaxGrams = 3000m;
     private const int MaxUnidentified = 5;
+    private const int MaxIngredients = 6;
 
     public static ParsedFoodAnalysis Parse(string json, int maxItems)
     {
@@ -44,7 +45,8 @@ public static class FoodAnalysisResponseParser
             var warnings = new List<string>();
             var items = new List<ParsedFoodItem>();
             var rawItemCount = 0;
-            if (root.TryGetProperty("items", out var itemsElement))
+            // Sema "foods" der; eski/yanlis bicimde "items" de kabul edilir.
+            if (root.TryGetProperty("foods", out var itemsElement) || root.TryGetProperty("items", out itemsElement))
             {
                 if (itemsElement.ValueKind != JsonValueKind.Array)
                 {
@@ -62,8 +64,8 @@ public static class FoodAnalysisResponseParser
             if (invalidCount > 0)
             {
                 warnings.Add(invalidCount == 1
-                    ? "Bir yiyeceğin değerleri tutarsız geldiği için listeden çıkarıldı."
-                    : $"{invalidCount} yiyeceğin değerleri tutarsız geldiği için listeden çıkarıldı.");
+                    ? "Bir yiyeceğin bilgileri eksik ya da tutarsız geldiği için listeden çıkarıldı."
+                    : $"{invalidCount} yiyeceğin bilgileri eksik ya da tutarsız geldiği için listeden çıkarıldı.");
             }
             if (rawItemCount > maxItems)
             {
@@ -102,7 +104,13 @@ public static class FoodAnalysisResponseParser
                 ? NormalizeConfidence(c)
                 : items.Count == 0 ? 0 : Math.Round(items.Average(i => i.Confidence), 2);
 
-            return new ParsedFoodAnalysis(containsFood && items.Count > 0, mealName, items, unidentified, overall ?? 0, warnings);
+            var quality = ReadEnum(root, "imageQuality", FoodAnalysisPrompt.ImageQualities) ?? "unknown";
+            var question = root.TryGetProperty("clarificationQuestion", out var q) && q.ValueKind == JsonValueKind.String
+                ? CleanText(q.GetString(), 200)
+                : string.Empty;
+
+            return new ParsedFoodAnalysis(containsFood && items.Count > 0, mealName, items, unidentified, overall ?? 0, warnings,
+                quality, question.Length == 0 ? null : question);
         }
     }
 
@@ -110,51 +118,78 @@ public static class FoodAnalysisResponseParser
     {
         if (element.ValueKind != JsonValueKind.Object) return null;
 
-        var name = element.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String ? CleanText(n.GetString()) : string.Empty;
+        var name = ReadString(element, "name");
         if (name.Length == 0) return null;
-        var genericName = element.TryGetProperty("genericName", out var g) && g.ValueKind == JsonValueKind.String ? CleanText(g.GetString()) : string.Empty;
+        var englishName = ReadString(element, "englishName");
+        var genericName = ReadString(element, "genericName");
 
         if (ReadNumber(element, "estimatedGrams") is not { } grams || grams < 1 || grams > MaxGrams) return null;
-        if (ReadNumber(element, "caloriesPer100g") is not { } kcal || kcal < 0 || kcal > 900) return null;
-        if (ReadNumber(element, "proteinPer100g") is not { } protein || protein < 0 || protein > 100) return null;
-        if (ReadNumber(element, "carbsPer100g") is not { } carbs || carbs < 0 || carbs > 100) return null;
-        if (ReadNumber(element, "fatPer100g") is not { } fat || fat < 0 || fat > 100) return null;
-        if (protein + carbs + fat > 105) return null;
-
-        // Enerji tutarliligi (Atwater): 4 kcal/g protein ve karbonhidrat, 9 kcal/g yag. Lif ve alkol kucuk sapma yaratir.
-        var atwater = 4 * protein + 4 * carbs + 9 * fat;
-        if (Math.Abs(kcal - atwater) > Math.Max(40m, kcal * 0.4m)) return null;
 
         var min = ReadNumber(element, "minGrams") ?? grams;
         var max = ReadNumber(element, "maxGrams") ?? grams;
         min = Math.Clamp(min, 1, grams);
         max = Math.Clamp(max, grams, MaxGrams);
 
-        var uncertainty = element.TryGetProperty("portionUncertainty", out var u) && u.ValueKind == JsonValueKind.String
-            ? u.GetString()?.Trim().ToLowerInvariant()
-            : null;
-        if (uncertainty is not ("low" or "medium" or "high"))
+        var uncertainty = ReadEnum(element, "portionUncertainty", new[] { "low", "medium", "high" }) ?? "medium";
+        var preparation = ReadEnum(element, "preparationMethod", FoodAnalysisPrompt.PreparationMethods) ?? "unknown";
+        var state = ReadEnum(element, "cookingState", FoodAnalysisPrompt.CookingStates) ?? "unknown";
+        // Pisirme yontemi ile hal celisiyorsa (orn. "fried" + "raw") hal bilinmiyor kabul edilir; cig/pismis karistirilmaz.
+        var cookedMethod = preparation is "boiled" or "grilled" or "fried" or "baked" or "roasted" or "steamed" or "sauteed" or "stewed";
+        if ((state == "raw" && cookedMethod) || (state == "cooked" && preparation == "raw"))
         {
-            uncertainty = "medium";
+            state = "unknown";
+        }
+        else if (state == "unknown")
+        {
+            state = preparation == "raw" ? "raw" : cookedMethod ? "cooked" : "unknown";
         }
 
-        var note = element.TryGetProperty("note", out var noteElement) && noteElement.ValueKind == JsonValueKind.String
-            ? CleanText(noteElement.GetString(), 160)
-            : string.Empty;
+        var ingredients = new List<string>();
+        if (element.TryGetProperty("possibleIngredients", out var ing) && ing.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var entry in ing.EnumerateArray())
+            {
+                if (ingredients.Count >= MaxIngredients) break;
+                if (entry.ValueKind == JsonValueKind.String && CleanText(entry.GetString(), 40) is { Length: > 0 } text
+                    && !ingredients.Contains(text, StringComparer.OrdinalIgnoreCase))
+                {
+                    ingredients.Add(text);
+                }
+            }
+        }
+
+        var note = ReadString(element, "uncertainty", 160);
+        if (note.Length == 0) note = ReadString(element, "note", 160);
+        var hiddenFat = element.TryGetProperty("mayContainHiddenFat", out var hf) && hf.ValueKind == JsonValueKind.True;
 
         return new ParsedFoodItem(
             name,
+            englishName.Length == 0 ? null : englishName,
             genericName.Length == 0 ? name : genericName,
             Math.Round(grams, 0),
             Math.Round(min, 0),
             Math.Round(max, 0),
-            Math.Round(kcal, 1),
-            Math.Round(protein, 1),
-            Math.Round(carbs, 1),
-            Math.Round(fat, 1),
+            preparation,
+            state,
             NormalizeConfidence(ReadNumber(element, "confidence")) ?? 0.5m,
             uncertainty,
-            note.Length == 0 ? null : note);
+            note.Length == 0 ? null : note,
+            ingredients,
+            hiddenFat,
+            ReadEnum(element, "energyDensity", FoodAnalysisPrompt.EnergyDensities));
+    }
+
+    private static string ReadString(JsonElement element, string name, int maxLength = MaxNameLength) =>
+        element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
+            ? CleanText(value.GetString(), maxLength)
+            : string.Empty;
+
+    /// <summary>Izin verilen degerlerden biri ise kucuk harfli degeri, degilse null dondurur.</summary>
+    private static string? ReadEnum(JsonElement element, string name, IReadOnlyCollection<string> allowed)
+    {
+        if (!element.TryGetProperty(name, out var value) || value.ValueKind != JsonValueKind.String) return null;
+        var text = value.GetString()?.Trim().ToLowerInvariant();
+        return text is not null && allowed.Contains(text) ? text : null;
     }
 
     /// <summary>Guven 0-1 araligina indirgenir; model yuzde (orn. 85) dondururse 0.85 kabul edilir.</summary>
@@ -219,22 +254,26 @@ public sealed record ParsedFoodAnalysis(
     IReadOnlyList<ParsedFoodItem> Items,
     IReadOnlyList<string> UnidentifiedItems,
     decimal OverallConfidence,
-    IReadOnlyList<string> Warnings);
+    IReadOnlyList<string> Warnings,
+    string ImageQuality = "unknown",
+    string? ClarificationQuestion = null);
 
-/// <summary>Dogrulanmis tek kalem; besin degerleri 100 g icindir.</summary>
+/// <summary>Dogrulanmis tek kalem. Model besin degeri vermez; yalnizca tanima ve gramaj tahmini.</summary>
 public sealed record ParsedFoodItem(
     string Name,
+    string? EnglishName,
     string GenericName,
     decimal EstimatedGrams,
     decimal MinGrams,
     decimal MaxGrams,
-    decimal CaloriesPer100g,
-    decimal ProteinPer100g,
-    decimal CarbsPer100g,
-    decimal FatPer100g,
+    string PreparationMethod,
+    string CookingState,
     decimal Confidence,
     string PortionUncertainty,
-    string? Note);
+    string? Uncertainty,
+    IReadOnlyList<string> PossibleIngredients,
+    bool MayContainHiddenFat,
+    string? EnergyDensity);
 
 /// <summary>Model yaniti semaya uymuyor ya da okunamiyor. Mesaj yalnizca kisa bir kod tasir, yanit icerigi tasimaz.</summary>
 public sealed class FoodAnalysisInvalidResponseException : Exception

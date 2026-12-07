@@ -54,7 +54,7 @@ public class GeminiFoodImageAnalysisProviderTests
         var config = root.GetProperty("generationConfig");
         Assert.Equal("application/json", config.GetProperty("responseMimeType").GetString());
         Assert.Equal("OBJECT", config.GetProperty("responseSchema").GetProperty("type").GetString());
-        Assert.True(config.GetProperty("responseSchema").GetProperty("properties").TryGetProperty("items", out _));
+        Assert.True(config.GetProperty("responseSchema").GetProperty("properties").TryGetProperty("foods", out _));
         // Varsayilan dusunme gorselli istekte yaniti zaman asimina kadar uzatiyordu.
         Assert.Equal("low", config.GetProperty("thinkingConfig").GetProperty("thinkingLevel").GetString());
     }
