@@ -230,6 +230,15 @@ builder.Services.AddScoped<IAccountEmailService, AccountEmailService>();
 // Tanimli degilse uygulama acilir; yalnizca /api/auth/google uclari 503 doner.
 builder.Services.Configure<GoogleAuthOptions>(builder.Configuration.GetSection(GoogleAuthOptions.SectionName));
 builder.Services.AddSingleton<IGoogleIdTokenValidator, GoogleIdTokenValidator>();
+// Apple ile giris (iOS): token'in aud alani bundle id'dir (AppleAuth:ClientIds, bos ise online.mbfit.app).
+// Validator, Apple'in JWKS anahtarlarini onbellekte tuttugu icin tekil (singleton) bir HttpClient ile kaydedilir.
+builder.Services.Configure<AppleAuthOptions>(builder.Configuration.GetSection(AppleAuthOptions.SectionName));
+builder.Services.AddHttpClient(nameof(AppleIdTokenValidator), client => client.Timeout = TimeSpan.FromSeconds(10));
+builder.Services.AddSingleton<IAppleIdTokenValidator>(sp => new AppleIdTokenValidator(
+    sp.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(AppleIdTokenValidator)),
+    sp.GetRequiredService<IOptions<AppleAuthOptions>>(),
+    sp.GetRequiredService<TimeProvider>(),
+    sp.GetRequiredService<ILogger<AppleIdTokenValidator>>()));
 
 // MB Shop (e-ticaret): katalog, kalici sepet, favoriler, adresler ve siparisler. Urun/siparis yonetimi admin
 // panelindedir (MerfitApi). Kargo kurali ve odeme yontemleri "Store" bolumunden; banka bilgisi ortam degiskeni ile
@@ -295,6 +304,7 @@ builder.Services.AddScoped<IStepActivityService, StepActivityService>();
 builder.Services.Configure<EnergyBalanceOptions>(builder.Configuration.GetSection(EnergyBalanceOptions.SectionName));
 builder.Services.AddScoped<IEnergyBalanceService, EnergyBalanceService>();
 builder.Services.AddScoped<IProfileService, ProfileService>();
+builder.Services.AddScoped<IAccountDeletionService, AccountDeletionService>();
 builder.Services.AddScoped<IFitnessProfileService, FitnessProfileService>();
 builder.Services.AddScoped<IEquipmentService, EquipmentService>();
 

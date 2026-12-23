@@ -22,8 +22,12 @@ public class AuthService : IAuthService
 {
     /// <summary>ExternalLogin.Provider degeri.</summary>
     public const string GoogleProvider = "Google";
+    public const string AppleProvider = "Apple";
 
     private const string GoogleAccountAlreadyRegisteredMessage = "Bu Google hesabı zaten kayıtlı. Google ile giriş yap.";
+    private const string AppleAccountAlreadyRegisteredMessage = "Bu Apple hesabı zaten kayıtlı. Apple ile giriş yap.";
+    private const string AppleEmailMissingMessage =
+        "Apple hesabının e-posta adresi alınamadı. iPhone Ayarlar > Apple Hesabı > Apple ile Giriş bölümünden MB Fit'i kaldırıp tekrar dene.";
 
     private readonly IUnitOfWork _unitOfWork;
     private readonly ITokenService _tokenService;
@@ -31,6 +35,7 @@ public class AuthService : IAuthService
     private readonly JwtSettings _jwtSettings;
     private readonly IAccountEmailService _accountEmailService;
     private readonly IGoogleIdTokenValidator _googleIdTokenValidator;
+    private readonly IAppleIdTokenValidator? _appleIdTokenValidator;
     private readonly BodyCompositionOptions _bodyCompositionOptions;
     private readonly IContentModerationService _contentModeration;
 
@@ -42,8 +47,10 @@ public class AuthService : IAuthService
         IAccountEmailService accountEmailService,
         IGoogleIdTokenValidator googleIdTokenValidator,
         IOptions<BodyCompositionOptions>? bodyCompositionOptions = null,
-        IContentModerationService? contentModeration = null)
+        IContentModerationService? contentModeration = null,
+        IAppleIdTokenValidator? appleIdTokenValidator = null)
     {
+        _appleIdTokenValidator = appleIdTokenValidator;
         _bodyCompositionOptions = bodyCompositionOptions?.Value ?? new BodyCompositionOptions();
         _contentModeration = contentModeration ?? new ContentModerationService();
         _unitOfWork = unitOfWork;
@@ -87,7 +94,7 @@ public class AuthService : IAuthService
         string email,
         string passwordHash,
         bool emailConfirmed,
-        GoogleIdentity? externalLogin,
+        ExternalIdentity? externalLogin,
         string? ipAddress)
     {
         // Ad, soyad ve kullanici adi herkese acik alanlardir (profil, liderlik tablosu): uygunsuz icerik varsa hicbir
@@ -156,7 +163,7 @@ public class AuthService : IAuthService
 
         if (externalLogin is not null)
         {
-            await _unitOfWork.Repository<ExternalLogin>().AddAsync(NewGoogleLogin(user.Id, externalLogin));
+            await _unitOfWork.Repository<ExternalLogin>().AddAsync(NewExternalLogin(user.Id, externalLogin));
         }
 
         // --- Kisisellestirme altyapisi (FAZ 1) ---
@@ -198,7 +205,9 @@ public class AuthService : IAuthService
             // Veritabani unique index'leri burada devreye girer; kullaniciya net bir hata donduruyoruz.
             if (constraintName?.Contains(nameof(ExternalLogin), StringComparison.OrdinalIgnoreCase) == true)
             {
-                throw new ConflictException(GoogleAccountAlreadyRegisteredMessage);
+                throw new ConflictException(externalLogin?.Provider == AppleProvider
+                    ? AppleAccountAlreadyRegisteredMessage
+                    : GoogleAccountAlreadyRegisteredMessage);
             }
 
             throw new ConflictException("Bu kullanici adi zaten kullaniliyor.");
@@ -226,8 +235,8 @@ public class AuthService : IAuthService
 
     public async Task<GoogleSignInResponse> GoogleSignInAsync(GoogleSignInRequest request, string? ipAddress, CancellationToken cancellationToken = default)
     {
-        var identity = await _googleIdTokenValidator.ValidateAsync(request.IdToken, cancellationToken);
-        var user = await FindOrLinkGoogleUserAsync(identity, ipAddress, cancellationToken);
+        var identity = FromGoogle(await _googleIdTokenValidator.ValidateAsync(request.IdToken, cancellationToken));
+        var user = await FindOrLinkExternalUserAsync(identity, ipAddress, cancellationToken);
 
         if (user is null)
         {
@@ -236,7 +245,7 @@ public class AuthService : IAuthService
                 RegistrationRequired = true,
                 Profile = new GoogleProfileDto
                 {
-                    Email = identity.Email,
+                    Email = identity.Email!,
                     FirstName = identity.GivenName,
                     LastName = identity.FamilyName,
                 },
@@ -248,18 +257,18 @@ public class AuthService : IAuthService
 
     public async Task<AuthResponse> GoogleRegisterAsync(GoogleRegisterRequest request, string? ipAddress, CancellationToken cancellationToken = default)
     {
-        var identity = await _googleIdTokenValidator.ValidateAsync(request.IdToken, cancellationToken);
+        var identity = FromGoogle(await _googleIdTokenValidator.ValidateAsync(request.IdToken, cancellationToken));
 
         // Kullanici onboarding'i doldururken hesap baska bir yoldan (ikinci cihaz, cift dokunma) olusmus veya
         // ayni e-postayla baglanabilir bir hesap varsa yeni hesap acilmaz; var olan hesapla giris yapilir.
-        var existing = await FindOrLinkGoogleUserAsync(identity, ipAddress, cancellationToken);
+        var existing = await FindOrLinkExternalUserAsync(identity, ipAddress, cancellationToken);
         if (existing is not null)
         {
             return await SignInAsync(existing, ipAddress);
         }
 
         var (user, response) = await CreateAccountAsync(
-            request, identity.Email, UnusablePasswordHash(), emailConfirmed: identity.EmailVerified, externalLogin: identity, ipAddress);
+            request, identity.Email!, UnusablePasswordHash(), emailConfirmed: identity.EmailVerified, externalLogin: identity, ipAddress);
 
         if (!user.EmailConfirmed)
         {
@@ -271,16 +280,80 @@ public class AuthService : IAuthService
         return response;
     }
 
+    // ---- Apple ile giris / kayit ----
+
+    public async Task<GoogleSignInResponse> AppleSignInAsync(AppleSignInRequest request, string? ipAddress, CancellationToken cancellationToken = default)
+    {
+        var identity = await ValidateAppleAsync(request.IdentityToken, request.FirstName, request.LastName, cancellationToken);
+        var user = await FindOrLinkExternalUserAsync(identity, ipAddress, cancellationToken);
+
+        if (user is null)
+        {
+            return new GoogleSignInResponse
+            {
+                RegistrationRequired = true,
+                Profile = new GoogleProfileDto
+                {
+                    Email = identity.Email!,
+                    FirstName = identity.GivenName,
+                    LastName = identity.FamilyName,
+                },
+            };
+        }
+
+        return new GoogleSignInResponse { Auth = await SignInAsync(user, ipAddress) };
+    }
+
+    public async Task<AuthResponse> AppleRegisterAsync(AppleRegisterRequest request, string? ipAddress, CancellationToken cancellationToken = default)
+    {
+        var identity = await ValidateAppleAsync(request.IdentityToken, request.FirstName, request.LastName, cancellationToken);
+
+        var existing = await FindOrLinkExternalUserAsync(identity, ipAddress, cancellationToken);
+        if (existing is not null)
+        {
+            return await SignInAsync(existing, ipAddress);
+        }
+
+        var (user, response) = await CreateAccountAsync(
+            request, identity.Email!, UnusablePasswordHash(), emailConfirmed: identity.EmailVerified, externalLogin: identity, ipAddress);
+
+        if (!user.EmailConfirmed)
+        {
+            response.VerificationEmailSent = await _accountEmailService.TrySendVerificationAfterRegistrationAsync(user, request.FirstName.Trim(), ipAddress, cancellationToken);
+        }
+
+        return response;
+    }
+
+    private async Task<ExternalIdentity> ValidateAppleAsync(string identityToken, string? firstName, string? lastName, CancellationToken cancellationToken)
+    {
+        if (_appleIdTokenValidator is null)
+        {
+            throw new ExternalServiceUnavailableException("Apple ile giriş şu anda kullanılamıyor.");
+        }
+
+        var apple = await _appleIdTokenValidator.ValidateAsync(identityToken, cancellationToken);
+        return new ExternalIdentity(AppleProvider, apple.Subject, apple.Email, apple.EmailVerified,
+            string.IsNullOrWhiteSpace(firstName) ? null : firstName.Trim(),
+            string.IsNullOrWhiteSpace(lastName) ? null : lastName.Trim());
+    }
+
+    private static ExternalIdentity FromGoogle(GoogleIdentity identity) =>
+        new(GoogleProvider, identity.Subject, identity.Email, identity.EmailVerified, identity.GivenName, identity.FamilyName);
+
+    /// <summary>Dogrulanmis harici giris kimligi (Google veya Apple). Apple e-postayi her token'da vermeyebilir.</summary>
+    private sealed record ExternalIdentity(string Provider, string Subject, string? Email, bool EmailVerified, string? GivenName, string? FamilyName);
+
     /// <summary>
-    /// Google kimligine bagli hesabi bulur. Bagli hesap yoksa ve Google e-postayi dogrulanmis sayiyorsa ayni
+    /// Harici giris (Google/Apple) kimligine bagli hesabi bulur. Bagli hesap yoksa ve Google e-postayi dogrulanmis sayiyorsa ayni
     /// e-postayla kayitli hesaba Google girisini baglar. Hesap yoksa null doner.
     /// </summary>
-    private async Task<ApplicationUser?> FindOrLinkGoogleUserAsync(GoogleIdentity identity, string? ipAddress, CancellationToken cancellationToken)
+    private async Task<ApplicationUser?> FindOrLinkExternalUserAsync(ExternalIdentity identity, string? ipAddress, CancellationToken cancellationToken)
     {
         var userRepo = _unitOfWork.Repository<ApplicationUser>();
 
         var link = await _unitOfWork.Repository<ExternalLogin>()
-            .FirstOrDefaultAsync(l => l.Provider == GoogleProvider && l.ProviderUserId == identity.Subject);
+            .FirstOrDefaultAsync(l => l.Provider == identity.Provider && l.ProviderUserId == identity.Subject);
         if (link is not null)
         {
             var linkedUser = await userRepo.GetByIdAsync(link.UserId);
@@ -289,6 +362,12 @@ public class AuthService : IAuthService
                 EnsureCanSignIn(linkedUser);
                 return linkedUser;
             }
+        }
+
+        if (string.IsNullOrWhiteSpace(identity.Email))
+        {
+            // Apple e-postayi vermediyse hesap eslestirilemez ve yeni hesap acilamaz.
+            throw new UnauthorizedException(AppleEmailMissingMessage);
         }
 
         var normalizedEmail = identity.Email.ToUpperInvariant();
@@ -307,7 +386,7 @@ public class AuthService : IAuthService
         EnsureCanSignIn(user);
 
         var now = DateTime.UtcNow;
-        await _unitOfWork.Repository<ExternalLogin>().AddAsync(NewGoogleLogin(user.Id, identity));
+        await _unitOfWork.Repository<ExternalLogin>().AddAsync(NewExternalLogin(user.Id, identity));
 
         if (!user.EmailConfirmed)
         {
@@ -349,10 +428,10 @@ public class AuthService : IAuthService
         }
     }
 
-    private static ExternalLogin NewGoogleLogin(long userId, GoogleIdentity identity) => new()
+    private static ExternalLogin NewExternalLogin(long userId, ExternalIdentity identity) => new()
     {
         UserId = userId,
-        Provider = GoogleProvider,
+        Provider = identity.Provider,
         ProviderUserId = identity.Subject,
         Email = identity.Email,
         CreatedAt = DateTime.UtcNow,

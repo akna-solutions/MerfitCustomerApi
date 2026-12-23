@@ -41,6 +41,15 @@ public interface IAuthService
     Task<AuthResponse> GoogleRegisterAsync(GoogleRegisterRequest request, string? ipAddress, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Apple ile giris: identity token dogrulanir; bagli veya ayni (Apple'in dogruladigi) e-postali hesap varsa token
+    /// cifti, yoksa registrationRequired=true ve on doldurma bilgisi doner (Google ile ayni yanit bicimi).
+    /// </summary>
+    Task<GoogleSignInResponse> AppleSignInAsync(AppleSignInRequest request, string? ipAddress, CancellationToken cancellationToken = default);
+
+    /// <summary>Apple ile kayit: onboarding alanlari + identity token ile parolasiz hesap olusturur.</summary>
+    Task<AuthResponse> AppleRegisterAsync(AppleRegisterRequest request, string? ipAddress, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Refresh token ile oturumu yeniler: token'i kullanildi isaretler ve yeni bir access/refresh token cifti doner
     /// (token rotasyonu). Yeni refresh token JwtSettings.RefreshTokenExpirationDays gun gecerlidir (kayan sure).
     /// </summary>

@@ -100,6 +100,31 @@ public class AuthController : ControllerBase
     }
 
     /// <summary>
+    /// Apple ile giris (iOS). Uygulamanin Sign in with Apple'dan aldigi identity token sunucuda dogrulanir; yanit
+    /// Google ile giristeki gibidir (auth veya registrationRequired + profil). Gecersiz token: 401; Apple'in anahtarlarina
+    /// ulasilamazsa: 503.
+    /// </summary>
+    [HttpPost("apple")]
+    [AllowAnonymous]
+    public async Task<ActionResult<GoogleSignInResponse>> AppleSignIn([FromBody] AppleSignInRequest request, CancellationToken cancellationToken)
+    {
+        var result = await _authService.AppleSignInAsync(request, ClientIp, cancellationToken);
+        return Ok(result);
+    }
+
+    /// <summary>
+    /// Apple ile kayit (onboarding'in son adimi): parolasiz hesap olusturur ve token cifti doner (201). Hesap bu arada
+    /// olusmus/baglanabilir durumdaysa yeni hesap acmadan giris yapar (200).
+    /// </summary>
+    [HttpPost("apple/register")]
+    [AllowAnonymous]
+    public async Task<ActionResult<AuthResponse>> AppleRegister([FromBody] AppleRegisterRequest request, CancellationToken cancellationToken)
+    {
+        var result = await _authService.AppleRegisterAsync(request, ClientIp, cancellationToken);
+        return result.IsNewUser ? StatusCode(StatusCodes.Status201Created, result) : Ok(result);
+    }
+
+    /// <summary>
     /// Kayit ekraninda kullanici adinin anlik kontrolu: bicim gecerli mi ve baska bir hesapta kullaniliyor mu.
     /// Her zaman 200 doner; sonuc yanittaki available ve message alanlarindadir.
     /// </summary>
