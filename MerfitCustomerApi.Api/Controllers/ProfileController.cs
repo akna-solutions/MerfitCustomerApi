@@ -19,11 +19,25 @@ public class ProfileController : ControllerBase
 {
     private readonly IProfileService _profileService;
     private readonly IFitnessProfileService _fitnessProfileService;
+    private readonly IAccountDeletionService _accountDeletionService;
 
-    public ProfileController(IProfileService profileService, IFitnessProfileService fitnessProfileService)
+    public ProfileController(IProfileService profileService, IFitnessProfileService fitnessProfileService, IAccountDeletionService accountDeletionService)
     {
         _profileService = profileService;
         _fitnessProfileService = fitnessProfileService;
+        _accountDeletionService = accountDeletionService;
+    }
+
+    /// <summary>
+    /// Hesabi siler (App Store / Google Play hesap silme sarti): kisisel bilgiler geri donulemez sekilde silinir ve tum
+    /// oturumlar kapatilir. Basarili oldugunda 204 doner; uygulama yerel oturumu temizleyip giris ekranina doner.
+    /// </summary>
+    [HttpDelete]
+    public async Task<IActionResult> DeleteAccount(CancellationToken cancellationToken)
+    {
+        var userId = User.GetUserId()!.Value;
+        await _accountDeletionService.DeleteAccountAsync(userId, HttpContext.Connection.RemoteIpAddress?.ToString(), cancellationToken);
+        return NoContent();
     }
 
     [HttpGet]
