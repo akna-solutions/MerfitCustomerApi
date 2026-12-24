@@ -372,8 +372,8 @@ public class NutritionAssistantService : INutritionAssistantService
     {
         var hello = context.FirstName is null ? "Merhaba!" : $"Merhaba {context.FirstName}!";
         var follow = context.Day.Meals.Count == 0
-            ? "İstersen hedefine uygun öğün önerileriyle başlayalım."
-            : "Hedeflerin ve bugünkü tüketimin hakkında soru sorabilir ya da öğün önerisi isteyebilirsin.";
+            ? "Ne yiyeceğine birlikte karar verelim mi?"
+            : "Aklına takılan bir şey varsa sor, ya da ne yesem diye yaz, birlikte bakalım.";
         return $"{hello} {context.Insight.Message} {follow}";
     }
 
