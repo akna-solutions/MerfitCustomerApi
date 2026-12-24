@@ -17,6 +17,7 @@ internal sealed class NotificationTestData
     public InMemoryUnitOfWork Db { get; } = new();
     public NotificationOptions Options { get; } = new() { DefaultTimeZone = "Europe/Istanbul", DailyPushLimit = 4 };
     public FakePushService Push { get; } = new();
+    public FakeScoreService Scores { get; } = new();
     public FakeQueueStore Queue { get; }
 
     public NotificationTestData()
@@ -27,7 +28,7 @@ internal sealed class NotificationTestData
             .Register<NotificationDispatch>().Register<NotificationDeliveryAttempt>().Register<NotificationCampaign>()
             .Register<Notification>().Register<NutritionPlan>().Register<NutritionPlanDay>().Register<NutritionPlanMeal>()
             .Register<Meal>().Register<MealItem>().Register<WorkoutPlan>().Register<WorkoutPlanDay>()
-            .Register<WorkoutSession>().Register<Workout>();
+            .Register<WorkoutSession>().Register<Workout>().Register<MiniGameSession>();
         Queue = new FakeQueueStore(Db.Set<NotificationDispatch>());
     }
 
@@ -35,7 +36,7 @@ internal sealed class NotificationTestData
 
     public NotificationEligibilityService Eligibility => new(Db.Object);
 
-    public NotificationRulePlanner Planner => new(Db.Object, Eligibility, PreferenceService, Microsoft.Extensions.Options.Options.Create(Options), NullLogger<NotificationRulePlanner>.Instance);
+    public NotificationRulePlanner Planner => new(Db.Object, Eligibility, PreferenceService, Scores, Microsoft.Extensions.Options.Options.Create(Options), NullLogger<NotificationRulePlanner>.Instance);
 
     public NotificationDispatchProcessor Processor => new(Db.Object, Queue, Eligibility, PreferenceService, Push, Microsoft.Extensions.Options.Options.Create(Options), NullLogger<NotificationDispatchProcessor>.Instance);
 
@@ -79,6 +80,7 @@ internal sealed class NotificationTestData
                 {
                     NotificationRuleKind.NutritionReminder => "{mealName} kaydını eklemek ister misin? (" + i + ")",
                     NotificationRuleKind.WorkoutReminder => "Bugün {workoutName} seni bekliyor. (" + i + ")",
+                    NotificationRuleKind.ScoreUpdate => "{score} puan, {rank}. sıra / {totalUsers}",
                     _ => "Motivasyon " + i,
                 },
                 IsActive = true,
@@ -187,6 +189,25 @@ internal sealed class FakeQueueStore : INotificationQueueStore
 }
 
 /// <summary>Gonderilen mesajlari kaydeden ve token bazinda sonuc donduren sahte push saglayicisi.</summary>
+internal sealed class FakeScoreService : IMerfitScoreService
+{
+    public List<MerfitRankedUser> Ranked { get; } = new();
+
+    public Task<IReadOnlyList<MerfitPointEvent>> GetPointEventsAsync(DateTime? fromUtc, DateTime? toUtc, long? userId = null, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<MerfitPointEvent>>(Array.Empty<MerfitPointEvent>());
+
+    public Task<List<MerfitRankedUser>> RankUsersAsync(DateTime? fromUtc, DateTime? toUtc, CancellationToken cancellationToken = default) => Task.FromResult(Ranked.ToList());
+
+    public Task<List<MerfitRankedUser>> RankUsersForUserAsync(DateTime? fromUtc, DateTime? toUtc, long userId, CancellationToken cancellationToken = default) => Task.FromResult(Ranked.ToList());
+
+    public Task<MerfitScoreWindow> ResolveWindowAsync(LeaderboardPeriodType periodType, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new MerfitScoreWindow(null, null, null));
+
+    public DateTime GetLocalDayStartUtc(DateTime utc) => utc.Date;
+
+    public Task TryRefreshUserAsync(long userId, CancellationToken cancellationToken = default) => Task.CompletedTask;
+}
+
 internal sealed class FakePushService : IPushNotificationService
 {
     public List<PushMessage> Sent { get; } = new();

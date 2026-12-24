@@ -47,7 +47,7 @@ public class NotificationOptions
     public TimeSpan RuleSendWindow { get; set; } = TimeSpan.FromHours(2);
 
     /// <summary>Kullanici basina yerel gun icinde gonderilecek en fazla MB Fit push sayisi (muaf turler haric).</summary>
-    public int DailyPushLimit { get; set; } = 4;
+    public int DailyPushLimit { get; set; } = 6;
 
     /// <summary>
     /// MB Shop icin ayri gunluk push limiti (muaf turler haric). MB Shop kampanyalari MB Fit hatirlatmalarinin
