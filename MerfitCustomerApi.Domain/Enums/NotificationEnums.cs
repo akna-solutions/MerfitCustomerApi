@@ -122,7 +122,11 @@ public enum NotificationRuleKind
     /// <summary>Programdaki antrenman belirlenen saate kadar tamamlanmadiysa hatirlatma.</summary>
     WorkoutReminder,
     /// <summary>Gunluk motivasyon mesaji.</summary>
-    DailyMotivation
+    DailyMotivation,
+    /// <summary>Aktif antrenman planinda bugun antrenman yoksa (dinlenme gunu) mini oyunla puan kazanma hatirlatmasi.</summary>
+    RestDayReminder,
+    /// <summary>Bu ayki MB FIT puani ve siralamasi (puani olan kullanicilar).</summary>
+    ScoreUpdate
 }
 
 /// <summary>Bildirim kuralinin yasam dongusu.</summary>
