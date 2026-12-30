@@ -21,19 +21,25 @@ public class NotificationRulePlanner : INotificationRulePlanner
     private readonly IUnitOfWork _unitOfWork;
     private readonly INotificationEligibilityService _eligibility;
     private readonly INotificationPreferenceReader _preferences;
+    private readonly IMerfitScoreService _scoreService;
     private readonly NotificationOptions _options;
     private readonly ILogger<NotificationRulePlanner> _logger;
+
+    // Puan/siralama kurali icin bu planlama turundaki aylik siralama (tum kullanicilar icin bir kez hesaplanir).
+    private (List<MerfitRankedUser> Ranked, Dictionary<long, MerfitRankedUser> ByUser)? _monthlyRanking;
 
     public NotificationRulePlanner(
         IUnitOfWork unitOfWork,
         INotificationEligibilityService eligibility,
         INotificationPreferenceReader preferences,
+        IMerfitScoreService scoreService,
         IOptions<NotificationOptions> options,
         ILogger<NotificationRulePlanner> logger)
     {
         _unitOfWork = unitOfWork;
         _eligibility = eligibility;
         _preferences = preferences;
+        _scoreService = scoreService;
         _options = options.Value;
         _logger = logger;
     }
@@ -42,6 +48,8 @@ public class NotificationRulePlanner : INotificationRulePlanner
     {
         NotificationRuleKind.NutritionReminder => NotificationType.NutritionReminder,
         NotificationRuleKind.WorkoutReminder => NotificationType.WorkoutReminder,
+        NotificationRuleKind.ScoreUpdate => NotificationType.LeaderboardUpdate,
+        // Dinlenme gunu mini oyun hatirlatmasi da bir motivasyon mesajidir; ayni tercihle kapatilir.
         _ => NotificationType.DailyMotivation,
     };
 
@@ -49,6 +57,7 @@ public class NotificationRulePlanner : INotificationRulePlanner
 
     public async Task<int> PlanDueRulesAsync(DateTime nowUtc, CancellationToken cancellationToken = default)
     {
+        _monthlyRanking = null;
         var rules = await _unitOfWork.Repository<NotificationRule>().GetQueryable()
             .Where(r => r.Status == NotificationRuleStatus.Active)
             .ToListAsync(cancellationToken);
@@ -67,10 +76,10 @@ public class NotificationRulePlanner : INotificationRulePlanner
             .GroupBy(x => x.NotificationRuleId)
             .ToDictionary(g => g.Key, g => g.Select(x => x.Template).Where(t => t.Type == TypeFor(rules.First(r => r.Id == g.Key).Kind)).OrderBy(t => t.Id).ToList());
 
-        // Push hatirlatmalari yalnizca push alabilecek (aktif cihazi olan) aktif kullanicilar icin planlanir.
-        var devices = _unitOfWork.Repository<UserDevice>().GetQueryable().Where(d => d.IsActive);
+        // Tum aktif kullanicilar icin planlanir: cihazi (push token'i) olmayan kullanici da hatirlatmayi uygulama ici
+        // gelen kutusunda gorur. Push yalnizca aktif cihazi olanlara gider (NotificationDispatchProcessor, NoDevice -> InAppOnly).
         var candidates = await _unitOfWork.Repository<ApplicationUser>().GetQueryable()
-            .Where(u => u.IsActive && u.DeletedAt == null && u.Role == UserRole.User && devices.Any(d => d.UserId == u.Id))
+            .Where(u => u.IsActive && u.DeletedAt == null && u.Role == UserRole.User)
             .Select(u => u.Id)
             .ToListAsync(cancellationToken);
         if (candidates.Count == 0)
@@ -181,6 +190,37 @@ public class NotificationRulePlanner : INotificationRulePlanner
                 dataJson = NotificationNavigation.Screen("workoutPlan");
                 break;
             }
+            case NotificationRuleKind.RestDayReminder:
+            {
+                var (startUtc, endUtc) = NotificationClock.LocalDayBoundsUtc(localDate, zone);
+                var resting = await _eligibility.GetUsersOnRestDayAsync(remaining, localDate, startUtc, endUtc, cancellationToken);
+                foreach (var id in resting)
+                {
+                    values[id] = new();
+                }
+                // Dinlenme gunu karti (mini oyun butonu) ana sayfada.
+                dataJson = NotificationNavigation.Screen("dashboard");
+                break;
+            }
+            case NotificationRuleKind.ScoreUpdate:
+            {
+                var (ranked, byUser) = await GetMonthlyRankingAsync(cancellationToken);
+                foreach (var id in remaining)
+                {
+                    // Bu ay henuz puani olmayan kullaniciya "0 puan" mesaji gonderilmez.
+                    if (byUser.TryGetValue(id, out var entry))
+                    {
+                        values[id] = new()
+                        {
+                            [NotificationTemplateRenderer.Score] = entry.Points.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                            [NotificationTemplateRenderer.Rank] = entry.Rank.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                            [NotificationTemplateRenderer.TotalUsers] = ranked.Count.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                        };
+                    }
+                }
+                dataJson = NotificationNavigation.Screen("leaderboard");
+                break;
+            }
             default:
                 foreach (var id in remaining)
                 {
@@ -241,6 +281,17 @@ public class NotificationRulePlanner : INotificationRulePlanner
         }).ToList();
 
         return await NotificationDispatchWriter.InsertIgnoringDuplicatesAsync(_unitOfWork, dispatches, cancellationToken);
+    }
+
+    private async Task<(List<MerfitRankedUser> Ranked, Dictionary<long, MerfitRankedUser> ByUser)> GetMonthlyRankingAsync(CancellationToken cancellationToken)
+    {
+        if (_monthlyRanking is null)
+        {
+            var window = await _scoreService.ResolveWindowAsync(LeaderboardPeriodType.Monthly, cancellationToken);
+            var ranked = await _scoreService.RankUsersAsync(window.FromUtc, window.ToUtc, cancellationToken);
+            _monthlyRanking = (ranked, ranked.GroupBy(r => r.UserId).ToDictionary(g => g.Key, g => g.First()));
+        }
+        return _monthlyRanking.Value;
     }
 
     /// <summary>Kullanici ve gune gore donen, dunku sablonu tekrar etmeyen secim.</summary>

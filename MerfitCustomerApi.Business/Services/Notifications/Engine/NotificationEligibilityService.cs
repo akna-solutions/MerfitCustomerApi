@@ -115,4 +115,41 @@ public class NotificationEligibilityService : INotificationEligibilityService
                 return new ScheduledWorkout(first.DayId, title);
             });
     }
+
+    public async Task<HashSet<long>> GetUsersOnRestDayAsync(IReadOnlyCollection<long> userIds, DateOnly localDate, DateTime dayStartUtc, DateTime dayEndUtc, CancellationToken cancellationToken = default)
+    {
+        var ids = userIds.Distinct().ToList();
+        if (ids.Count == 0)
+        {
+            return new HashSet<long>();
+        }
+
+        var day = localDate.DayOfWeek;
+        var planDays = await _unitOfWork.Repository<WorkoutPlanDay>().GetQueryable()
+            .Join(_unitOfWork.Repository<WorkoutPlan>().GetQueryable().Where(p => ids.Contains(p.UserId) && p.IsActive),
+                d => d.WorkoutPlanId, p => p.Id, (d, p) => new { p.UserId, d.DayOfWeek })
+            .ToListAsync(cancellationToken);
+
+        // Plani olan ama bugun antrenmani olmayan kullanicilar.
+        var restUsers = planDays
+            .GroupBy(x => x.UserId)
+            .Where(g => g.All(x => x.DayOfWeek != day))
+            .Select(g => g.Key)
+            .ToList();
+        if (restUsers.Count == 0)
+        {
+            return new HashSet<long>();
+        }
+
+        var played = await _unitOfWork.Repository<MiniGameSession>().GetQueryable()
+            .Where(s => restUsers.Contains(s.UserId)
+                && s.CompletedAt != null
+                && s.CompletedAt >= dayStartUtc
+                && s.CompletedAt < dayEndUtc)
+            .Select(s => s.UserId)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+
+        return restUsers.Except(played).ToHashSet();
+    }
 }

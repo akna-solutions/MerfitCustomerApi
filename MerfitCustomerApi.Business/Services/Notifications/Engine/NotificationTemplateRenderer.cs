@@ -15,9 +15,11 @@ public static partial class NotificationTemplateRenderer
     public const string RewardTitle = "rewardTitle";
     public const string Rank = "rank";
     public const string PeriodLabel = "periodLabel";
+    public const string Score = "score";
+    public const string TotalUsers = "totalUsers";
 
     public static readonly IReadOnlySet<string> SupportedPlaceholders =
-        new HashSet<string>(StringComparer.Ordinal) { FirstName, MealName, WorkoutName, RewardTitle, Rank, PeriodLabel };
+        new HashSet<string>(StringComparer.Ordinal) { FirstName, MealName, WorkoutName, RewardTitle, Rank, PeriodLabel, Score, TotalUsers };
 
     [GeneratedRegex(@"\{([A-Za-z]+)\}")]
     private static partial Regex PlaceholderRegex();

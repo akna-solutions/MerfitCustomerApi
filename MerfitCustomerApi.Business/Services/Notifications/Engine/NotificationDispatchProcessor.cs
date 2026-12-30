@@ -238,6 +238,18 @@ public class NotificationDispatchProcessor : INotificationDispatchProcessor
                     }
                     break;
                 }
+                case NotificationRuleKind.RestDayReminder:
+                {
+                    // Bu arada mini oyunu oynadiysa hatirlatma gonderilmez.
+                    var zone = ZoneFor(userIds[0], context);
+                    var (startUtc, endUtc) = NotificationClock.LocalDayBoundsUtc(group.Key.LocalDate, zone);
+                    var resting = await _eligibility.GetUsersOnRestDayAsync(userIds, group.Key.LocalDate, startUtc, endUtc, cancellationToken);
+                    foreach (var d in group.Where(d => resting.Contains(d.UserId)))
+                    {
+                        context.RuleConditionStillHolds.Add(d.Id);
+                    }
+                    break;
+                }
                 default:
                     foreach (var d in group)
                     {

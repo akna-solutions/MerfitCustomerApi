@@ -23,4 +23,10 @@ public interface INotificationEligibilityService
     /// [dayStartUtc, dayEndUtc) araliginda tamamlanmis bir antrenman oturumu bulunmayan kullanicilar.
     /// </summary>
     Task<Dictionary<long, ScheduledWorkout>> GetUsersWithIncompleteWorkoutAsync(IReadOnlyCollection<long> userIds, DateOnly localDate, DateTime dayStartUtc, DateTime dayEndUtc, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Aktif antrenman planinda bugune (localDate'in haftanin gunu) antrenman olmayan, yani dinlenme gununde olan
+    /// ve bugun [dayStartUtc, dayEndUtc) araliginda mini oyunu bitirmemis kullanicilar. Plani olmayan kullanici dahil edilmez.
+    /// </summary>
+    Task<HashSet<long>> GetUsersOnRestDayAsync(IReadOnlyCollection<long> userIds, DateOnly localDate, DateTime dayStartUtc, DateTime dayEndUtc, CancellationToken cancellationToken = default);
 }

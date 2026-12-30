@@ -1,4 +1,5 @@
 using MerfitCustomerApi.Business.Services.Notifications.Engine;
+using MerfitCustomerApi.Business.Interfaces.Services;
 using MerfitCustomerApi.Domain.Entities;
 using MerfitCustomerApi.Domain.Entities.Enums;
 using Xunit;
@@ -102,7 +103,7 @@ public class NotificationRulePlannerTests
     }
 
     [Fact]
-    public async Task Rule_SkipsUsersWhoDisabledTheTypeOrHaveNoDevice()
+    public async Task Rule_SkipsUsersWhoDisabledTheType_ButPlansUsersWithoutDeviceForTheInbox()
     {
         var data = new NotificationTestData();
         data.AddUser(1);
@@ -113,7 +114,64 @@ public class NotificationRulePlannerTests
 
         await data.Planner.PlanDueRulesAsync(IstanbulToUtc(9, 5));
 
+        // Cihazi olmayan kullanici (3) da planlanir; gonderici onu yalnizca gelen kutusuna yazar (InAppOnly).
+        Assert.Equal(new[] { 1L, 3L }, data.Db.Set<NotificationDispatch>().Select(d => d.UserId).OrderBy(x => x));
+    }
+
+    [Fact]
+    public async Task NutritionRule_WithoutPlanRequirement_RemindsUsersWithoutANutritionPlan()
+    {
+        var data = new NotificationTestData();
+        data.AddUser(1);
+        data.AddUser(2);
+        data.LogMeal(2, Wednesday, MealType.Breakfast);
+        data.AddRule(1, NotificationRuleKind.NutritionReminder, new TimeOnly(10, 0), MealType.Breakfast, onlyWithPlan: false);
+
+        await data.Planner.PlanDueRulesAsync(IstanbulToUtc(10, 1));
+
         Assert.Equal(1, Assert.Single(data.Db.Set<NotificationDispatch>()).UserId);
+    }
+
+    [Fact]
+    public async Task RestDayRule_TargetsOnlyPlanUsersWithoutAWorkoutTodayWhoHaveNotPlayed()
+    {
+        var data = new NotificationTestData();
+        data.AddUser(1);
+        data.AddUser(2);
+        data.AddUser(3);
+        data.AddUser(4);
+        data.AddWorkoutPlan(1, DayOfWeek.Monday);    // carsamba dinlenme gunu
+        data.AddWorkoutPlan(2, DayOfWeek.Wednesday); // carsamba antrenman gunu
+        data.AddWorkoutPlan(3, DayOfWeek.Friday);    // dinlenme gunu ama bugun oynadi
+        data.Db.Set<MiniGameSession>().Add(new MiniGameSession { Id = 1, UserId = 3, GameKey = "dumbbell-dash", Status = MiniGameSessionStatus.Completed, StartedAt = IstanbulToUtc(9), CompletedAt = IstanbulToUtc(9, 5) });
+        // 4: plani yok
+        data.AddRule(1, NotificationRuleKind.RestDayReminder, new TimeOnly(12, 0));
+
+        await data.Planner.PlanDueRulesAsync(IstanbulToUtc(12, 1));
+
+        var dispatch = Assert.Single(data.Db.Set<NotificationDispatch>());
+        Assert.Equal(1, dispatch.UserId);
+        Assert.Equal(NotificationType.DailyMotivation, dispatch.Type);
+        Assert.Contains("\"screen\":\"dashboard\"", dispatch.DataJson);
+    }
+
+    [Fact]
+    public async Task ScoreRule_SendsMonthlyPointsAndRank_OnlyToRankedUsers()
+    {
+        var data = new NotificationTestData();
+        data.AddUser(1);
+        data.AddUser(2);
+        data.Scores.Ranked.Add(new MerfitRankedUser(7, 1, 900, 5));
+        data.Scores.Ranked.Add(new MerfitRankedUser(1, 2, 340, 2));
+        data.AddRule(1, NotificationRuleKind.ScoreUpdate, new TimeOnly(19, 0));
+
+        await data.Planner.PlanDueRulesAsync(IstanbulToUtc(19, 1));
+
+        var dispatch = Assert.Single(data.Db.Set<NotificationDispatch>());
+        Assert.Equal(1, dispatch.UserId);
+        Assert.Equal(NotificationType.LeaderboardUpdate, dispatch.Type);
+        Assert.Equal("340 puan, 2. sıra / 2", dispatch.Body);
+        Assert.Contains("\"screen\":\"leaderboard\"", dispatch.DataJson);
     }
 
     [Fact]

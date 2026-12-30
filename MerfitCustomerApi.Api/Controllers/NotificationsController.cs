@@ -15,11 +15,13 @@ public class NotificationsController : ControllerBase
 {
     private readonly INotificationService _notificationService;
     private readonly INotificationDeviceService _deviceService;
+    private readonly INotificationTestService _testService;
 
-    public NotificationsController(INotificationService notificationService, INotificationDeviceService deviceService)
+    public NotificationsController(INotificationService notificationService, INotificationDeviceService deviceService, INotificationTestService testService)
     {
         _notificationService = notificationService;
         _deviceService = deviceService;
+        _testService = testService;
     }
 
     /// <summary>
@@ -116,5 +118,16 @@ public class NotificationsController : ControllerBase
         var userId = User.GetUserId()!.Value;
         await _deviceService.DeactivateAsync(userId, request, cancellationToken);
         return NoContent();
+    }
+
+    /// <summary>
+    /// Kullanicinin kendi aktif cihazlarina hemen bir test push'u gonderir ve gelen kutusuna bir kayit ekler.
+    /// Yanit her cihaz icin Expo sonucunu ve makbuzunu (APNs/FCM hatasi dahil) icerir. 20 saniyede bir kez.
+    /// </summary>
+    [HttpPost("test")]
+    public async Task<ActionResult<CustomerNotificationTestResultDto>> SendTest(CancellationToken cancellationToken)
+    {
+        var userId = User.GetUserId()!.Value;
+        return Ok(await _testService.SendTestAsync(userId, cancellationToken));
     }
 }

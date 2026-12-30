@@ -345,6 +345,7 @@ builder.Services.AddHttpClient<IPushNotificationService, ExpoPushNotificationSer
     client.Timeout = TimeSpan.FromSeconds(options.TimeoutSeconds);
 });
 builder.Services.AddScoped<INotificationDeviceService, NotificationDeviceService>();
+builder.Services.AddScoped<INotificationTestService, NotificationTestService>();
 builder.Services.AddScoped<INotificationEligibilityService, NotificationEligibilityService>();
 builder.Services.AddScoped<INotificationReminderCanceller, NotificationReminderCanceller>();
 builder.Services.AddScoped<INotificationQueueStore, NotificationQueueStore>();
