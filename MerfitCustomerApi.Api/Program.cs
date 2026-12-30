@@ -418,6 +418,9 @@ builder.Services.AddCors(options =>
 
 var app = builder.Build();
 
+// Bekleyen migration'lar (sema ve bildirim kurali gibi veri degisiklikleri) deploy'da otomatik uygulanir.
+MerfitCustomerApi.Api.DatabaseMigrator.ApplyPendingMigrations(app);
+
 if (builder.Configuration.GetSection($"{WorkoutPlanGenerationOptions.SectionName}:AttributeWeightsByGoal").Exists())
 {
     // Eski alti ozellikli agirliklar yok sayilir; gecerli agirliklar PrimaryAttributeWeightsByGoal veya kod varsayilanlaridir.
