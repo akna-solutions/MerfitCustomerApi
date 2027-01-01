@@ -35,14 +35,17 @@ public class WorkoutSessionService : IWorkoutSessionService
     private readonly INotificationReminderCanceller? _reminderCanceller;
     private readonly ProgressiveOverloadOptions _progressionOptions;
     private readonly TrainingEngineOptions _engineOptions;
+    private readonly WorkoutVerificationOptions _verificationOptions;
 
     public WorkoutSessionService(
         IUnitOfWork unitOfWork,
         IMerfitScoreService scoreService,
         INotificationReminderCanceller? reminderCanceller = null,
         IOptions<ProgressiveOverloadOptions>? progressionOptions = null,
-        IOptions<TrainingEngineOptions>? engineOptions = null)
+        IOptions<TrainingEngineOptions>? engineOptions = null,
+        IOptions<WorkoutVerificationOptions>? verificationOptions = null)
     {
+        _verificationOptions = verificationOptions?.Value ?? new WorkoutVerificationOptions();
         _engineOptions = engineOptions?.Value ?? new TrainingEngineOptions();
         _unitOfWork = unitOfWork;
         _scoreService = scoreService;
@@ -198,6 +201,7 @@ public class WorkoutSessionService : IWorkoutSessionService
                 SetCount = sets.Count,
                 TotalVolumeKg = sets.Sum(l => (l.WeightKg ?? 0) * (l.Reps ?? 0)),
                 MaxWeightKg = weights.Count > 0 ? weights.Max() : null,
+                IsVerified = s.IsVerified,
             };
         }).ToList();
 
@@ -330,15 +334,27 @@ public class WorkoutSessionService : IWorkoutSessionService
             throw new AppValidationException("En az bir set kaydetmeden antrenman tamamlanamaz.");
         }
 
+        var completedAt = DateTime.UtcNow;
+        var verification = await VerifyAsync(userId, session, completedAt, request.DurationSeconds, cancellationToken);
+
         session.Status = WorkoutSessionStatus.Completed;
-        session.CompletedAt = DateTime.UtcNow;
-        session.DurationSeconds = request.DurationSeconds;
+        session.CompletedAt = completedAt;
+        // Istemci suresi sunucuda gecen sureyi asamaz (kalori ve istatistikler sisirilmesin).
+        session.DurationSeconds = WorkoutSessionVerifier.ClampDuration(request.DurationSeconds, verification.ServerElapsedSeconds, _verificationOptions);
+        session.IsVerified = verification.IsVerified;
+        session.VerificationIssues = verification.IssuesCode;
         session.CaloriesBurned = await EstimateCaloriesAsync(userId, session, request.CaloriesBurned, cancellationToken);
         session.Notes = request.Notes;
         _unitOfWork.Repository<WorkoutSession>().Update(session);
 
-        var newRecords = await DetectAndSavePersonalRecordsAsync(userId, session.Id, cancellationToken);
-        await UpdateStreakAsync(userId, cancellationToken);
+        // Dogrulanmayan oturum gecmiste kalir ama rekor ve seri uretmez; puan/basarim sorgulari da IsVerified'e bakar.
+        var newRecords = verification.IsVerified
+            ? await DetectAndSavePersonalRecordsAsync(userId, session.Id, cancellationToken)
+            : new List<CustomerNewPersonalRecordDto>();
+        if (verification.IsVerified)
+        {
+            await UpdateStreakAsync(userId, cancellationToken);
+        }
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
@@ -353,11 +369,54 @@ public class WorkoutSessionService : IWorkoutSessionService
         return new CustomerWorkoutSessionSummaryDto
         {
             SessionId = session.Id,
-            DurationSeconds = request.DurationSeconds,
+            DurationSeconds = session.DurationSeconds ?? request.DurationSeconds,
             CaloriesBurned = session.CaloriesBurned,
             NewPersonalRecords = newRecords,
+            IsVerified = verification.IsVerified,
+            VerificationIssues = MapVerificationIssues(verification.Issues),
         };
     }
+
+    /// <summary>
+    /// Oturumun gercekten yapildigini sunucu verisiyle kontrol eder: sunucu saatine gore gecen sure, calisma
+    /// setleri ve setlerin sunucuya ulasma aralari, inandirici degerler ve ayni saatte baska dogrulanmis oturum.
+    /// </summary>
+    private async Task<WorkoutVerificationResult> VerifyAsync(
+        long userId, WorkoutSession session, DateTime completedAt, int? clientDurationSeconds, CancellationToken cancellationToken)
+    {
+        var sets = await (
+                from log in _unitOfWork.Repository<WorkoutSetLog>().GetQueryable()
+                join se in _unitOfWork.Repository<WorkoutSessionExercise>().GetQueryable() on log.WorkoutSessionExerciseId equals se.Id
+                where se.WorkoutSessionId == session.Id
+                select new { log.CompletedAt, log.CreatedAt, log.Reps, log.WeightKg, log.DurationSeconds, log.IsWarmup, log.IsCompleted })
+            .ToListAsync(cancellationToken);
+
+        var targets = await GetExerciseTargetsAsync(session, cancellationToken);
+        var targetTotalSets = targets.Values.Sum(t => Math.Max(0, t.Sets));
+
+        var others = await _unitOfWork.Repository<WorkoutSession>().GetQueryable()
+            .Where(s => s.UserId == userId && s.Id != session.Id && s.Status == WorkoutSessionStatus.Completed && s.IsVerified
+                && s.CompletedAt != null && s.CompletedAt > session.StartedAt && s.StartedAt < completedAt)
+            .Select(s => new { s.StartedAt, CompletedAt = s.CompletedAt!.Value })
+            .ToListAsync(cancellationToken);
+
+        return WorkoutSessionVerifier.Evaluate(
+            new WorkoutVerificationInput(
+                session.StartedAt,
+                completedAt,
+                clientDurationSeconds,
+                targetTotalSets,
+                sets.Select(l => new VerificationSet(l.CompletedAt ?? l.CreatedAt, l.Reps, l.WeightKg, l.DurationSeconds, l.IsWarmup, l.IsCompleted)).ToList(),
+                others.Select(o => (o.StartedAt, o.CompletedAt)).ToList()),
+            _verificationOptions);
+    }
+
+    private List<CustomerWorkoutVerificationIssueDto> MapVerificationIssues(IEnumerable<WorkoutVerificationIssue> issues) =>
+        issues.Select(i => new CustomerWorkoutVerificationIssueDto
+        {
+            Code = i.ToString(),
+            Message = WorkoutSessionVerifier.Describe(i, _verificationOptions),
+        }).ToList();
 
     /// <summary>
     /// Antrenman kalorisi sunucuda, uygulama genelindeki tek formulle hesaplanir (WorkoutCalorieEstimator: net
@@ -491,6 +550,8 @@ public class WorkoutSessionService : IWorkoutSessionService
             DurationSeconds = session.DurationSeconds,
             CaloriesBurned = session.CaloriesBurned,
             Exercises = exerciseDtos,
+            IsVerified = session.IsVerified,
+            VerificationIssues = MapVerificationIssues(WorkoutSessionVerifier.Parse(session.VerificationIssues)),
         };
     }
 
