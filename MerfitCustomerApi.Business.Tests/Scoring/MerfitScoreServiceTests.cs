@@ -134,6 +134,23 @@ public class MerfitScoreServiceTests
     }
 
     [Fact]
+    public async Task PointEvents_IgnoreUnverifiedWorkouts()
+    {
+        var day = new DateTime(2026, 10, 5, 9, 0, 0, DateTimeKind.Utc);
+        AddCompletedWorkout(UserA, day);
+        // Sunucu dogrulamasindan gecmeyen (ornegin 30 sn'de tikla-gec) oturum puan almaz.
+        _sessions.Add(new WorkoutSession
+        {
+            Id = 98, UserId = UserA, StartedAt = day.AddHours(3), CompletedAt = day.AddHours(3).AddSeconds(30),
+            Status = WorkoutSessionStatus.Completed, IsVerified = false, VerificationIssues = "TooShort",
+        });
+
+        var events = await CreateService().GetPointEventsAsync(null, null, UserA);
+
+        Assert.Single(events);
+    }
+
+    [Fact]
     public async Task PointEvents_RespectWindow()
     {
         AddCompletedWorkout(UserA, new DateTime(2026, 10, 1, 9, 0, 0, DateTimeKind.Utc));

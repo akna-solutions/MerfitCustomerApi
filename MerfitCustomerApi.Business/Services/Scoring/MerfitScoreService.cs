@@ -111,7 +111,7 @@ public class MerfitScoreService : IMerfitScoreService
 
         // Antrenmanlar: gunluk ust sinir yerel gune gore uygulanir.
         var sessionQuery = _unitOfWork.Repository<WorkoutSession>().GetQueryable()
-            .Where(s => s.Status == WorkoutSessionStatus.Completed && s.CompletedAt != null);
+            .Where(s => s.Status == WorkoutSessionStatus.Completed && s.IsVerified && s.CompletedAt != null);
         if (userId.HasValue) sessionQuery = sessionQuery.Where(s => s.UserId == userId.Value);
         if (fromUtc.HasValue) sessionQuery = sessionQuery.Where(s => s.CompletedAt >= fromUtc.Value);
         if (toUtc.HasValue) sessionQuery = sessionQuery.Where(s => s.CompletedAt < toUtc.Value);
@@ -182,7 +182,7 @@ public class MerfitScoreService : IMerfitScoreService
         var events = await GetPointEventsAsync(fromUtc, toUtc, null, cancellationToken);
 
         var workoutQuery = _unitOfWork.Repository<WorkoutSession>().GetQueryable()
-            .Where(s => s.Status == WorkoutSessionStatus.Completed && s.CompletedAt != null);
+            .Where(s => s.Status == WorkoutSessionStatus.Completed && s.IsVerified && s.CompletedAt != null);
         if (fromUtc.HasValue) workoutQuery = workoutQuery.Where(s => s.CompletedAt >= fromUtc.Value);
         if (toUtc.HasValue) workoutQuery = workoutQuery.Where(s => s.CompletedAt < toUtc.Value);
         var workoutCounts = await workoutQuery
@@ -220,7 +220,7 @@ public class MerfitScoreService : IMerfitScoreService
         // puani ve antrenman sayisi (yalnizca kendi satirlari, indeksli) canli okunup siralamaya yerlestirilir.
         var userEvents = await GetPointEventsAsync(fromUtc, toUtc, userId, cancellationToken);
         var workoutQuery = _unitOfWork.Repository<WorkoutSession>().GetQueryable()
-            .Where(s => s.UserId == userId && s.Status == WorkoutSessionStatus.Completed && s.CompletedAt != null);
+            .Where(s => s.UserId == userId && s.Status == WorkoutSessionStatus.Completed && s.IsVerified && s.CompletedAt != null);
         if (fromUtc.HasValue) workoutQuery = workoutQuery.Where(s => s.CompletedAt >= fromUtc.Value);
         if (toUtc.HasValue) workoutQuery = workoutQuery.Where(s => s.CompletedAt < toUtc.Value);
         var workouts = await workoutQuery.CountAsync(cancellationToken);
@@ -372,7 +372,7 @@ public class MerfitScoreService : IMerfitScoreService
         {
             case WorkoutsCompletedCondition:
                 return await _unitOfWork.Repository<WorkoutSession>().GetQueryable()
-                    .CountAsync(s => s.UserId == userId && s.Status == WorkoutSessionStatus.Completed, cancellationToken);
+                    .CountAsync(s => s.UserId == userId && s.Status == WorkoutSessionStatus.Completed && s.IsVerified, cancellationToken);
             case StreakDaysCondition:
                 var streak = await _unitOfWork.Repository<UserStreak>().FirstOrDefaultAsync(s => s.UserId == userId, cancellationToken);
                 return streak is null ? 0 : Math.Max(streak.CurrentStreak, streak.LongestStreak);

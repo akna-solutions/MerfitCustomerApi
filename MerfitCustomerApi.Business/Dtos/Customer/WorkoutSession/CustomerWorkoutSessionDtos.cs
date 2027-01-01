@@ -41,6 +41,12 @@ public class CustomerWorkoutSessionDto
     public decimal? CaloriesBurned { get; set; }
 
     public List<CustomerWorkoutSessionExerciseDto> Exercises { get; set; } = new();
+
+    /// <summary>Tamamlanan oturum sunucu dogrulamasindan gecti mi (devam eden oturumda true).</summary>
+    public bool IsVerified { get; set; } = true;
+
+    /// <summary>Dogrulanmadiysa nedenler.</summary>
+    public List<CustomerWorkoutVerificationIssueDto> VerificationIssues { get; set; } = new();
 }
 
 public class CustomerWorkoutSessionExerciseDto
@@ -213,6 +219,23 @@ public class CustomerWorkoutSessionSummaryDto
     public int DurationSeconds { get; set; }
     public decimal? CaloriesBurned { get; set; }
     public List<CustomerNewPersonalRecordDto> NewPersonalRecords { get; set; } = new();
+
+    /// <summary>
+    /// false ise antrenman kaydedildi ama seri, MB FIT puani, basarim ve kisisel rekor icin sayilmadi.
+    /// </summary>
+    public bool IsVerified { get; set; } = true;
+
+    /// <summary>Dogrulanmama nedenleri (kod + kullaniciya gosterilecek mesaj).</summary>
+    public List<CustomerWorkoutVerificationIssueDto> VerificationIssues { get; set; } = new();
+}
+
+/// <summary>Antrenman dogrulamasinin tek bir nedeni.</summary>
+public class CustomerWorkoutVerificationIssueDto
+{
+    /// <summary>TooShort, TooFewSets, SetsTooFast, ImplausibleSet, DurationMismatch, OverlapsOtherSession.</summary>
+    public string Code { get; set; } = string.Empty;
+
+    public string Message { get; set; } = string.Empty;
 }
 
 public class CustomerNewPersonalRecordDto
@@ -244,6 +267,9 @@ public class CustomerWorkoutSessionHistoryItemDto
 
     /// <summary>Oturumda kaldirilan en yuksek agirlik; agirlikli set yoksa null.</summary>
     public decimal? MaxWeightKg { get; set; }
+
+    /// <summary>false ise oturum puan/seri/rekor icin sayilmadi.</summary>
+    public bool IsVerified { get; set; } = true;
 }
 
 /// <summary>

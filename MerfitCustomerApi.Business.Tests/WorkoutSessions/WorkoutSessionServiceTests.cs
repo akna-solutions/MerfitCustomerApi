@@ -76,7 +76,7 @@ public class WorkoutSessionServiceTests
     /// <summary>Aktif (Started) bir oturum ve iki egzersiz kaydi ekler; bench = 11, sinav = 12.</summary>
     private WorkoutSession SeedActiveSession(long sessionId = 10)
     {
-        var session = new WorkoutSession { Id = sessionId, UserId = UserId, WorkoutId = 1, StartedAt = DateTime.UtcNow, Status = WorkoutSessionStatus.Started };
+        var session = new WorkoutSession { Id = sessionId, UserId = UserId, WorkoutId = 1, StartedAt = DateTime.UtcNow.AddHours(-1), Status = WorkoutSessionStatus.Started };
         _sessions.Add(session);
         _sessionExercises.Add(new WorkoutSessionExercise { Id = sessionId + 1, WorkoutSessionId = sessionId, ExerciseId = BenchExerciseId, Order = 1 });
         _sessionExercises.Add(new WorkoutSessionExercise { Id = sessionId + 2, WorkoutSessionId = sessionId, ExerciseId = PushUpExerciseId, Order = 2 });
@@ -268,5 +268,71 @@ public class WorkoutSessionServiceTests
 
         var after = await service.GetTodayAsync(UserId);
         Assert.True(after.IsCompletedToday);
+    }
+
+    private void AddSets(long sessionExerciseId, int count, DateTime firstAt, int gapSeconds)
+    {
+        for (var i = 0; i < count; i++)
+        {
+            _setLogs.Add(new WorkoutSetLog
+            {
+                Id = 9000 + _setLogs.Count, WorkoutSessionExerciseId = sessionExerciseId, SetNumber = i + 1,
+                WeightKg = sessionExerciseId == 11 ? 40 : null, Reps = 10, IsCompleted = true, CompletedAt = firstAt.AddSeconds(i * gapSeconds),
+            });
+        }
+    }
+
+    [Fact]
+    public async Task Complete_RealWorkout_IsVerified_AndCountsForStreak()
+    {
+        var session = SeedActiveSession();
+        AddSets(11, 3, session.StartedAt.AddMinutes(5), 150);
+        AddSets(12, 3, session.StartedAt.AddMinutes(20), 120);
+
+        var summary = await CreateService().CompleteSessionAsync(UserId, 10, new CompleteWorkoutSessionRequest { DurationSeconds = 3500 });
+
+        Assert.True(summary.IsVerified);
+        Assert.Empty(summary.VerificationIssues);
+        Assert.True(session.IsVerified);
+        Assert.Null(session.VerificationIssues);
+        _unitOfWork.Verify(u => u.Repository<UserStreak>(), Times.AtLeastOnce);
+    }
+
+    [Fact]
+    public async Task Complete_TappedThroughWorkout_IsSavedButNotVerified_AndGetsNoStreakOrRecord()
+    {
+        var session = SeedActiveSession();
+        session.StartedAt = DateTime.UtcNow.AddSeconds(-40);
+        AddSets(11, 3, DateTime.UtcNow.AddSeconds(-6), 1);
+
+        var summary = await CreateService().CompleteSessionAsync(UserId, 10, new CompleteWorkoutSessionRequest { DurationSeconds = 3600 });
+
+        Assert.Equal(WorkoutSessionStatus.Completed, session.Status);
+        Assert.False(summary.IsVerified);
+        Assert.False(session.IsVerified);
+        Assert.Contains("TooShort", session.VerificationIssues);
+        Assert.Contains(summary.VerificationIssues, i => i.Code == "SetsTooFast" && i.Message.Length > 0);
+        Assert.Empty(summary.NewPersonalRecords);
+        // Istemcinin "1 saat" iddiasi sunucuda gecen ~40 sn + payla sinirlanir.
+        Assert.True(session.DurationSeconds <= 40 + 120 + 5);
+        _unitOfWork.Verify(u => u.Repository<UserStreak>(), Times.Never);
+        _unitOfWork.Verify(u => u.Repository<PersonalRecord>(), Times.Never);
+    }
+
+    [Fact]
+    public async Task Complete_WhileAnotherVerifiedSessionCoversSameTime_IsNotVerified()
+    {
+        var session = SeedActiveSession();
+        _sessions.Add(new WorkoutSession
+        {
+            Id = 99, UserId = UserId, WorkoutId = 1, StartedAt = session.StartedAt.AddMinutes(-5), CompletedAt = DateTime.UtcNow.AddMinutes(-2),
+            Status = WorkoutSessionStatus.Completed, IsVerified = true,
+        });
+        AddSets(11, 3, session.StartedAt.AddMinutes(5), 300);
+
+        var summary = await CreateService().CompleteSessionAsync(UserId, 10, new CompleteWorkoutSessionRequest { DurationSeconds = 3500 });
+
+        Assert.False(summary.IsVerified);
+        Assert.Equal("OverlapsOtherSession", Assert.Single(summary.VerificationIssues).Code);
     }
 }

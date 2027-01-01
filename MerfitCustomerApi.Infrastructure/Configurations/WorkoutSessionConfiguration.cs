@@ -43,6 +43,15 @@ public class WorkoutSessionConfiguration : IEntityTypeConfiguration<WorkoutSessi
             .IsRequired(false)
             .HasMaxLength(2000);
 
+        // Sunucu tarafi antrenman dogrulamasi. Mevcut kayitlar migration'da true ile doldurulur; modelde
+        // HasDefaultValue kullanilmaz (bool'da false degeri "atanmamis" sayilip veritabani varsayilanina donerdi).
+        builder.Property(x => x.IsVerified)
+            .IsRequired(true);
+
+        builder.Property(x => x.VerificationIssues)
+            .IsRequired(false)
+            .HasMaxLength(200);
+
         // Iliskiler (foreign key) yapilandirmasi.
         // Oturumu gerceklestiren kullanicinin kimligi.
         builder.HasOne<ApplicationUser>()

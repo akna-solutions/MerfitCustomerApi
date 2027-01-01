@@ -135,6 +135,7 @@ builder.Services.AddScoped<INotificationService>(sp => sp.GetRequiredService<Not
 builder.Services.AddScoped<INotificationPreferenceReader>(sp => sp.GetRequiredService<NotificationService>());
 builder.Services.AddScoped<IWorkoutSessionService, WorkoutSessionService>();
 builder.Services.Configure<TrainingEngineOptions>(builder.Configuration.GetSection(TrainingEngineOptions.SectionName));
+builder.Services.Configure<WorkoutVerificationOptions>(builder.Configuration.GetSection(WorkoutVerificationOptions.SectionName));
 builder.Services.AddScoped<ITrainingProgramService, TrainingProgramService>();
 builder.Services.AddScoped<ITrainingCoachService, TrainingCoachService>();
 builder.Services.AddScoped<IDashboardService, DashboardService>();

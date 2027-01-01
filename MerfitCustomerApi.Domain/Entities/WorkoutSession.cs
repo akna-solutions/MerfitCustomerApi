@@ -60,4 +60,16 @@ public class WorkoutSession : BaseEntity
     /// Oturuma ait notlar.
     /// </summary>
     public string? Notes { get; set; }
+
+    /// <summary>
+    /// Sunucu tarafi antrenman dogrulamasinin sonucu. Dogrulanmayan (cok kisa, cok az set, setler
+    /// saniyeler icinde girilmis, imkansiz degerler, baska oturumla cakisan) oturumlar gecmiste gorunur
+    /// ama seri, MB FIT puani, basarimlar ve kisisel rekorlar icin sayilmaz. Eski kayitlar icin true.
+    /// </summary>
+    public bool IsVerified { get; set; } = true;
+
+    /// <summary>
+    /// Dogrulama basarisizsa nedenlerin virgulle ayrilmis kodlari (WorkoutVerificationIssue), aksi halde null.
+    /// </summary>
+    public string? VerificationIssues { get; set; }
 }
