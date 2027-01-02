@@ -64,7 +64,37 @@ public static partial class SystemDiagnostics
                 }
             }
 
-            Schema = new SchemaReport(DateTime.UtcNow, missingTables.ToList(), missingColumns.ToList(), null);
+            // Veritabaninda olup modelde olmayan, bos gecilemeyen ve varsayilani olmayan kolonlar: EF bunlara deger
+            // yazmadigi icin o tabloya her INSERT hata verir.
+            var modelColumns = new HashSet<string>(StringComparer.Ordinal);
+            var modelTables = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var entity in db.Model.GetEntityTypes())
+            {
+                var table = entity.GetTableName();
+                if (table is null) continue;
+                var schema = entity.GetSchema() ?? "public";
+                modelTables.Add($"{schema}.{table}");
+                var store = StoreObjectIdentifier.Table(table, entity.GetSchema());
+                foreach (var property in entity.GetProperties())
+                {
+                    var column = property.GetColumnName(store);
+                    if (column is not null) modelColumns.Add($"{schema}.{table}.{column}");
+                }
+            }
+
+            var unwritable = db.Database
+                .SqlQueryRaw<ColumnRow>("""
+                    SELECT table_schema AS "Schema", table_name AS "Table", column_name AS "Column"
+                    FROM information_schema.columns
+                    WHERE is_nullable = 'NO' AND column_default IS NULL AND is_identity = 'NO' AND is_generated = 'NEVER'
+                    """)
+                .AsEnumerable()
+                .Where(c => modelTables.Contains($"{c.Schema}.{c.Table}") && !modelColumns.Contains($"{c.Schema}.{c.Table}.{c.Column}"))
+                .Select(c => $"{c.Schema}.{c.Table}.{c.Column}")
+                .OrderBy(c => c, StringComparer.Ordinal)
+                .ToList();
+
+            Schema = new SchemaReport(DateTime.UtcNow, missingTables.ToList(), missingColumns.ToList(), null) { ExtraRequiredColumns = unwritable };
             if (missingTables.Count > 0 || missingColumns.Count > 0)
             {
                 app.Logger.LogError("Veritabaninda eksik tablo/kolon var: {Tables} | {Columns}",
@@ -101,15 +131,16 @@ public static partial class SystemDiagnostics
 
     public static string Describe(Exception error)
     {
+        // En icteki hata asil nedendir (ornegin DbUpdateException -> PostgresException).
         var current = error;
-        while (current is not null and not PostgresException && current.InnerException is not null)
+        while (current is not PostgresException && current.InnerException is not null)
         {
             current = current.InnerException;
         }
 
         var text = current is PostgresException pg
-            ? $"{pg.SqlState}: {pg.MessageText}"
-            : $"{error.GetType().Name}: {error.Message}";
+            ? $"{pg.SqlState}: {pg.MessageText}" + (pg.TableName is null ? "" : $" [{pg.SchemaName}.{pg.TableName}.{pg.ColumnName}]")
+            : $"{current.GetType().Name}: {current.Message}";
         return text.Length > 300 ? text[..300] : text;
     }
 
@@ -119,6 +150,10 @@ public static partial class SystemDiagnostics
     private sealed record ColumnRow(string Schema, string Table, string Column);
 }
 
-public sealed record SchemaReport(DateTime? CheckedAt, IReadOnlyList<string> MissingTables, IReadOnlyList<string> MissingColumns, string? Error);
+public sealed record SchemaReport(DateTime? CheckedAt, IReadOnlyList<string> MissingTables, IReadOnlyList<string> MissingColumns, string? Error)
+{
+    /// <summary>Modelde olmayan, NOT NULL ve varsayilansiz kolonlar (INSERT'i bozar).</summary>
+    public IReadOnlyList<string> ExtraRequiredColumns { get; init; } = [];
+}
 
 public sealed record RecentError(DateTime At, string Method, string Path, string Error);
