@@ -474,4 +474,8 @@ app.UseAuthorization();
 
 app.MapControllers();
 
+// Acilis migration'inin sonucu: canlida bir migration takildiginda hangisi ve neden (sunucu loglarina girmeden).
+app.MapGet("/api/system/migrations", () => Results.Ok(MerfitCustomerApi.Api.DatabaseMigrator.Status))
+    .AllowAnonymous();
+
 app.Run();

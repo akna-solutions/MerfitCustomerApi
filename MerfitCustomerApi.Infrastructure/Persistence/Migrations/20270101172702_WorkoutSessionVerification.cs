@@ -10,22 +10,12 @@ namespace MerfitCustomerApi.Infrastructure.Persistence.Migrations
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
-            migrationBuilder.AddColumn<bool>(
-                name: "IsVerified",
-                schema: "workout",
-                table: "WorkoutSession",
-                type: "boolean",
-                nullable: false,
-                // Mevcut (eski) oturumlar dogrulanmis kabul edilir; yeni oturumlarin degerini uygulama yazar.
-                defaultValue: true);
-
-            migrationBuilder.AddColumn<string>(
-                name: "VerificationIssues",
-                schema: "workout",
-                table: "WorkoutSession",
-                type: "character varying(200)",
-                maxLength: 200,
-                nullable: true);
+            // Idempotent: kolonlar daha once (kismen) eklenmisse migration yine de basariyla tamamlanir.
+            // Mevcut (eski) oturumlar dogrulanmis kabul edilir; yeni oturumlarin degerini uygulama yazar.
+            migrationBuilder.Sql("""
+            ALTER TABLE workout."WorkoutSession" ADD COLUMN IF NOT EXISTS "IsVerified" boolean NOT NULL DEFAULT TRUE;
+            ALTER TABLE workout."WorkoutSession" ADD COLUMN IF NOT EXISTS "VerificationIssues" character varying(200) NULL;
+            """);
         }
 
         /// <inheritdoc />

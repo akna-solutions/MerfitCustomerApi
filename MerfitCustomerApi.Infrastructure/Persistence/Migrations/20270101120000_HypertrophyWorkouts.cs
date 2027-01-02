@@ -295,23 +295,53 @@ namespace MerfitCustomerApi.Infrastructure.Persistence.Migrations
             USING _target t
             WHERE we."WorkoutId" = t."Id" AND EXISTS (SELECT 1 FROM _exercise e WHERE e."Title" = t."Title");
 
-            INSERT INTO workout."WorkoutExercise" ("WorkoutId", "ExerciseId", "Order", "Sets", "Reps", "RestSeconds", "DurationSeconds", "IsOptional", "CreatedAt")
-            SELECT t."Id", (SELECT min(x."Id") FROM workout."Exercise" x WHERE x."Name" = e."Name"),
-                   e."Order", e."Sets", e."Reps", e."RestSeconds", e."DurationSeconds", FALSE, now()
-            FROM _target t
-            JOIN _exercise e ON e."Title" = t."Title";
+            -- Canli sema admin uygulamasindan geldigi icin Id sutununun kimlik (identity) olup olmadigi ortama gore
+            -- degisebilir: kimlikse veritabani uretir, degilse Id max + sira ile verilir.
+            DO $$
+            BEGIN
+              IF EXISTS (SELECT 1 FROM information_schema.columns
+                         WHERE table_schema = 'workout' AND table_name = 'WorkoutExercise' AND column_name = 'Id'
+                           AND (is_identity = 'YES' OR column_default IS NOT NULL)) THEN
+                INSERT INTO workout."WorkoutExercise" ("WorkoutId", "ExerciseId", "Order", "Sets", "Reps", "RestSeconds", "DurationSeconds", "IsOptional", "CreatedAt")
+                SELECT t."Id", (SELECT min(x."Id") FROM workout."Exercise" x WHERE x."Name" = e."Name"),
+                       e."Order", e."Sets", e."Reps", e."RestSeconds", e."DurationSeconds", FALSE, now()
+                FROM _target t
+                JOIN _exercise e ON e."Title" = t."Title";
+              ELSE
+                INSERT INTO workout."WorkoutExercise" ("Id", "WorkoutId", "ExerciseId", "Order", "Sets", "Reps", "RestSeconds", "DurationSeconds", "IsOptional", "CreatedAt")
+                SELECT (SELECT COALESCE(max("Id"), 0) FROM workout."WorkoutExercise") + row_number() OVER (ORDER BY t."Id", e."Order"),
+                       t."Id", (SELECT min(x."Id") FROM workout."Exercise" x WHERE x."Name" = e."Name"),
+                       e."Order", e."Sets", e."Reps", e."RestSeconds", e."DurationSeconds", FALSE, now()
+                FROM _target t
+                JOIN _exercise e ON e."Title" = t."Title";
+              END IF;
+            END $$;
 
             DELETE FROM workout."WorkoutEquipment" we
             USING _target t
             WHERE we."WorkoutId" = t."Id" AND EXISTS (SELECT 1 FROM _equipment e WHERE e."Title" = t."Title");
 
-            INSERT INTO workout."WorkoutEquipment" ("Id", "WorkoutId", "EquipmentId", "CreatedAt")
-            OVERRIDING SYSTEM VALUE
-            -- Id kimlik sütunu değil ve boş geçilemiyor; anahtar WorkoutId + EquipmentId.
-            SELECT (SELECT COALESCE(max("Id"), 0) FROM workout."WorkoutEquipment") + row_number() OVER (ORDER BY t."Id", q."Id"), t."Id", q."Id", now()
-            FROM _target t
-            JOIN _equipment e ON e."Title" = t."Title"
-            JOIN workout."Equipment" q ON q."Name" = e."Name";
+            -- Anahtar WorkoutId + EquipmentId; Id canlida kimlik sutunu degil ve bos gecilemiyor.
+            DO $$
+            BEGIN
+              IF EXISTS (SELECT 1 FROM information_schema.columns
+                         WHERE table_schema = 'workout' AND table_name = 'WorkoutEquipment' AND column_name = 'Id'
+                           AND (is_identity = 'YES' OR column_default IS NOT NULL)) THEN
+                INSERT INTO workout."WorkoutEquipment" ("WorkoutId", "EquipmentId", "CreatedAt")
+                SELECT DISTINCT t."Id", q."Id", now()
+                FROM _target t
+                JOIN _equipment e ON e."Title" = t."Title"
+                JOIN workout."Equipment" q ON q."Name" = e."Name";
+              ELSE
+                INSERT INTO workout."WorkoutEquipment" ("Id", "WorkoutId", "EquipmentId", "CreatedAt")
+                SELECT (SELECT COALESCE(max("Id"), 0) FROM workout."WorkoutEquipment") + row_number() OVER (ORDER BY p."WorkoutId", p."EquipmentId"),
+                       p."WorkoutId", p."EquipmentId", now()
+                FROM (SELECT DISTINCT t."Id" AS "WorkoutId", q."Id" AS "EquipmentId"
+                      FROM _target t
+                      JOIN _equipment e ON e."Title" = t."Title"
+                      JOIN workout."Equipment" q ON q."Name" = e."Name") p;
+              END IF;
+            END $$;
 
             DROP TABLE _target, _workout, _exercise, _equipment;
             """;
