@@ -20,6 +20,55 @@ public class AppDbContext : DbContext
     }
 
     /// <summary>
+    /// Kaydetmeden once eklenen/degisen kayitlardaki Kind=Unspecified DateTime degerlerini UTC olarak isaretler.
+    /// Canli veritabanindaki bazi kolonlar (admin uygulamasindan gelen) "timestamp without time zone"; oradan
+    /// okunan degerler Unspecified gelir ve Update() ile tum kolonlar yeniden yazilirken Npgsql
+    /// "Cannot write DateTime with Kind=Unspecified ... only UTC is supported" hatasi verir (2027-01-02,
+    /// kisisel program olusturma). Uygulama tum zamanlari UTC tuttugu icin deger degismez, yalnizca Kind duzeltilir.
+    /// </summary>
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
+    {
+        NormalizeUnspecifiedDateTimes();
+        return base.SaveChanges(acceptAllChangesOnSuccess);
+    }
+
+    /// <inheritdoc cref="SaveChanges(bool)"/>
+    public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        NormalizeUnspecifiedDateTimes();
+        return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+    }
+
+    private void NormalizeUnspecifiedDateTimes()
+    {
+        foreach (var entry in ChangeTracker.Entries())
+        {
+            if (entry.State is not (EntityState.Added or EntityState.Modified))
+            {
+                continue;
+            }
+
+            foreach (var property in entry.Properties)
+            {
+                if (property.CurrentValue is DateTime { Kind: DateTimeKind.Unspecified } value)
+                {
+                    // DateTime esitligi Kind'a bakmadigi icin EF "ayni deger" sayip CurrentValue atamasini yok sayar;
+                    // deger dogrudan nesneye yazilir (EF guncel degeri nesneden okur). Degistirilme durumu degismez.
+                    var utc = DateTime.SpecifyKind(value, DateTimeKind.Utc);
+                    if (property.Metadata.PropertyInfo is { CanWrite: true } clrProperty)
+                    {
+                        clrProperty.SetValue(entry.Entity, utc);
+                    }
+                    else if (property.Metadata.FieldInfo is { } field)
+                    {
+                        field.SetValue(entry.Entity, utc);
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>
     /// ApplicationUser kayitlarina erisim saglayan DbSet.
     /// </summary>
     public DbSet<ApplicationUser> ApplicationUsers => Set<ApplicationUser>();
