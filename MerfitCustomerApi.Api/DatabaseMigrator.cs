@@ -14,7 +14,9 @@ namespace MerfitCustomerApi.Api;
 /// </summary>
 public static class DatabaseMigrator
 {
-    public static MigrationStatus Status { get; private set; } = new("not-run", 0, [], null, null, null);
+    public static MigrationStatus Status { get; private set; } = new("not-run", 0, [], [], null, null, null);
+
+    private static IReadOnlyList<string> Reconciled = [];
 
     public static void ApplyPendingMigrations(WebApplication app)
     {
@@ -37,6 +39,15 @@ public static class DatabaseMigrator
                 app.Logger.LogWarning("__EFMigrationsHistory bos veya yok; acilista migration uygulanmadi.");
                 Status = Snapshot(db, "skipped-empty-history", null);
                 return;
+            }
+
+            var reconciled = LegacyMigrationReconciler.Reconcile(db);
+            Reconciled = reconciled;
+            if (reconciled.Count > 0)
+            {
+                app.Logger.LogWarning(
+                    "Semasi veritabaninda zaten bulunan ama gecmise yazilmamis migration'lar gecmise eklendi: {Migrations}",
+                    string.Join(", ", reconciled));
             }
 
             var pending = db.Database.GetPendingMigrations().ToList();
@@ -74,7 +85,7 @@ public static class DatabaseMigrator
         }
 
         string? failedMigration = error is null ? null : pending.FirstOrDefault();
-        return new MigrationStatus(state, applied, pending, failedMigration, Describe(error), DateTime.UtcNow);
+        return new MigrationStatus(state, applied, pending, Reconciled, failedMigration, Describe(error), DateTime.UtcNow);
     }
 
     private static string? Describe(Exception? error)
@@ -97,6 +108,7 @@ public sealed record MigrationStatus(
     string State,
     int AppliedCount,
     IReadOnlyList<string> Pending,
+    IReadOnlyList<string> Reconciled,
     string? FailedMigration,
     string? Error,
     DateTime? CheckedAt);
