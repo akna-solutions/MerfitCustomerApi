@@ -421,6 +421,7 @@ var app = builder.Build();
 
 // Bekleyen migration'lar (sema ve bildirim kurali gibi veri degisiklikleri) deploy'da otomatik uygulanir.
 MerfitCustomerApi.Api.DatabaseMigrator.ApplyPendingMigrations(app);
+MerfitCustomerApi.Api.SystemDiagnostics.CheckSchema(app);
 
 if (builder.Configuration.GetSection($"{WorkoutPlanGenerationOptions.SectionName}:AttributeWeightsByGoal").Exists())
 {
@@ -445,6 +446,8 @@ if (!app.Services.GetRequiredService<IGoogleIdTokenValidator>().IsConfigured)
 // Pipeline'daki tum istisnalari yakalayip tutarli bir ApiResponse govdesine ceviren middleware;
 // dogru HTTP status kodlarinin donmesi icin (bkz. madde 38) pipeline'in en basina eklenir.
 app.UseMiddleware<ExceptionHandlingMiddleware>();
+// Islenmemis hatalarin kisa ozeti /api/system/errors ile okunur (kisisel veri tutulmaz).
+app.Use(MerfitCustomerApi.Api.SystemDiagnostics.CaptureErrors);
 
 app.UseResponseCompression();
 
@@ -476,6 +479,10 @@ app.MapControllers();
 
 // Acilis migration'inin sonucu: canlida bir migration takildiginda hangisi ve neden (sunucu loglarina girmeden).
 app.MapGet("/api/system/migrations", () => Results.Ok(MerfitCustomerApi.Api.DatabaseMigrator.Status))
+    .AllowAnonymous();
+app.MapGet("/api/system/schema", () => Results.Ok(MerfitCustomerApi.Api.SystemDiagnostics.Schema))
+    .AllowAnonymous();
+app.MapGet("/api/system/errors", () => Results.Ok(MerfitCustomerApi.Api.SystemDiagnostics.RecentErrors))
     .AllowAnonymous();
 
 app.Run();
